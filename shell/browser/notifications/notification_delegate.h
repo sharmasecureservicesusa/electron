@@ -2,8 +2,8 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_NOTIFICATIONS_NOTIFICATION_DELEGATE_H_
-#define SHELL_BROWSER_NOTIFICATIONS_NOTIFICATION_DELEGATE_H_
+#ifndef ELECTRON_SHELL_BROWSER_NOTIFICATIONS_NOTIFICATION_DELEGATE_H_
+#define ELECTRON_SHELL_BROWSER_NOTIFICATIONS_NOTIFICATION_DELEGATE_H_
 
 #include <string>
 
@@ -19,10 +19,12 @@ class NotificationDelegate {
 
   // Notification was replied to
   virtual void NotificationReplied(const std::string& reply) {}
-  virtual void NotificationAction(int index) {}
+  // |selection_index| is >= 0 only for selection actions (Windows), otherwise
+  // -1.
+  virtual void NotificationAction(int action_index, int selection_index) {}
 
   virtual void NotificationClick() {}
-  virtual void NotificationClosed() {}
+  virtual void NotificationClosed(const std::string& reason) {}
   virtual void NotificationDisplayed() {}
 
  protected:
@@ -32,4 +34,4 @@ class NotificationDelegate {
 
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_NOTIFICATIONS_NOTIFICATION_DELEGATE_H_
+#endif  // ELECTRON_SHELL_BROWSER_NOTIFICATIONS_NOTIFICATION_DELEGATE_H_

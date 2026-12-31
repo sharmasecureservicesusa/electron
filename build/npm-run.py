@@ -1,13 +1,15 @@
-#!/usr/bin/env python
-from __future__ import print_function
+#!/usr/bin/env python3
+
 import os
+import shutil
 import subprocess
 import sys
 
 SOURCE_ROOT = os.path.dirname(os.path.dirname(__file__))
 cmd = "npm"
 if sys.platform == "win32":
-    cmd += ".cmd"
+    # Prefer npm.cmd, fall back to npm.exe if it is not on PATH.
+    cmd = shutil.which("npm.cmd") or shutil.which("npm.exe") or "npm.cmd"
 args = [cmd, "run",
     "--prefix",
     SOURCE_ROOT
@@ -15,12 +17,6 @@ args = [cmd, "run",
 try:
     subprocess.check_output(args, stderr=subprocess.STDOUT)
 except subprocess.CalledProcessError as e:
-    print(
-        "NPM script '"
-        + sys.argv[2]
-        + "' failed with code '"
-        + str(e.returncode)
-        + "':\n"
-        + e.output
-    )
+    error_msg = "NPM script '{}' failed with code '{}':\n".format(sys.argv[2], e.returncode)
+    print(error_msg + e.output.decode('utf8'))
     sys.exit(e.returncode)

@@ -2,15 +2,16 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_UI_WIN_DIALOG_THREAD_H_
-#define SHELL_BROWSER_UI_WIN_DIALOG_THREAD_H_
+#ifndef ELECTRON_SHELL_BROWSER_UI_WIN_DIALOG_THREAD_H_
+#define ELECTRON_SHELL_BROWSER_UI_WIN_DIALOG_THREAD_H_
 
-#include <memory>
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
+#include "base/location.h"
 #include "base/memory/scoped_refptr.h"
-#include "base/task/post_task.h"
-#include "content/public/browser/browser_thread.h"
+#include "base/task/single_thread_task_runner.h"
 
 namespace dialog_thread {
 
@@ -18,34 +19,12 @@ namespace dialog_thread {
 using TaskRunner = scoped_refptr<base::SingleThreadTaskRunner>;
 TaskRunner CreateDialogTaskRunner();
 
-// Runs the |execute| in dialog thread and pass result to |done| in UI thread.
+// Runs |execute| on a dedicated dialog thread and passes its result to |done|
+// on the calling (UI) thread.
 template <typename R>
 void Run(base::OnceCallback<R()> execute, base::OnceCallback<void(R)> done) {
-  // dialogThread.postTask(() => {
-  //   r = execute()
-  //   uiThread.postTask(() => {
-  //     done(r)
-  //   }
-  // })
-  TaskRunner task_runner = CreateDialogTaskRunner();
-  task_runner->PostTask(
-      FROM_HERE,
-      base::BindOnce(
-          [](TaskRunner task_runner, base::OnceCallback<R()> execute,
-             base::OnceCallback<void(R)> done) {
-            R r = std::move(execute).Run();
-            base::PostTask(
-                FROM_HERE, {content::BrowserThread::UI},
-                base::BindOnce(
-                    [](TaskRunner task_runner, base::OnceCallback<void(R)> done,
-                       R r) {
-                      std::move(done).Run(std::move(r));
-                      // Task runner will destroyed automatically after the
-                      // scope ends.
-                    },
-                    std::move(task_runner), std::move(done), std::move(r)));
-          },
-          std::move(task_runner), std::move(execute), std::move(done)));
+  CreateDialogTaskRunner()->PostTaskAndReplyWithResult(
+      FROM_HERE, std::move(execute), std::move(done));
 }
 
 // Adaptor to handle the |execute| that returns bool.
@@ -78,4 +57,4 @@ void Run(base::OnceCallback<bool(R*)> execute,
 
 }  // namespace dialog_thread
 
-#endif  // SHELL_BROWSER_UI_WIN_DIALOG_THREAD_H_
+#endif  // ELECTRON_SHELL_BROWSER_UI_WIN_DIALOG_THREAD_H_

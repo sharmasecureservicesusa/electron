@@ -2,60 +2,90 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_ELECTRON_API_GLOBAL_SHORTCUT_H_
-#define SHELL_BROWSER_API_ELECTRON_API_GLOBAL_SHORTCUT_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_ELECTRON_API_GLOBAL_SHORTCUT_H_
+#define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_GLOBAL_SHORTCUT_H_
 
 #include <map>
-#include <string>
 #include <vector>
 
-#include "base/callback.h"
-#include "chrome/browser/extensions/global_shortcut_listener.h"
-#include "gin/handle.h"
+#include "base/functional/callback_forward.h"
+#include "extensions/common/extension_id.h"
+#include "gin/weak_cell.h"
 #include "gin/wrappable.h"
+#include "shell/browser/event_emitter_mixin.h"
+#include "shell/browser/microtasks_runner.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
 
-namespace electron {
+namespace electron::api {
 
-namespace api {
-
-class GlobalShortcut : public extensions::GlobalShortcutListener::Observer,
-                       public gin::Wrappable<GlobalShortcut> {
+class GlobalShortcut final
+    : public gin::Wrappable<GlobalShortcut>,
+      public gin_helper::EventEmitterMixin<GlobalShortcut>,
+      private ui::GlobalAcceleratorListener::Observer {
  public:
-  static gin::Handle<GlobalShortcut> Create(v8::Isolate* isolate);
+  static GlobalShortcut* Create(v8::Isolate* isolate);
 
   // gin::Wrappable
-  static gin::WrapperInfo kWrapperInfo;
+  static const gin::WrapperInfo kWrapperInfo;
+  void Trace(cppgc::Visitor* visitor) const override;
+  const gin::WrapperInfo* wrapper_info() const override;
+  const char* GetHumanReadableName() const override;
   gin::ObjectTemplateBuilder GetObjectTemplateBuilder(
       v8::Isolate* isolate) override;
-  const char* GetTypeName() override;
+  const char* GetClassName() const { return "GlobalShortcut"; }
 
- protected:
+  void OnBeforeMicrotasksRunnerDispose();
+
+  // Make public for cppgc::MakeGarbageCollected.
   explicit GlobalShortcut(v8::Isolate* isolate);
   ~GlobalShortcut() override;
 
- private:
-  typedef std::map<ui::Accelerator, base::Closure> AcceleratorCallbackMap;
+  // disable copy
+  GlobalShortcut(const GlobalShortcut&) = delete;
+  GlobalShortcut& operator=(const GlobalShortcut&) = delete;
 
-  bool RegisterAll(const std::vector<ui::Accelerator>& accelerators,
-                   const base::Closure& callback);
-  bool Register(const ui::Accelerator& accelerator,
-                const base::Closure& callback);
+ private:
+  typedef std::map<ui::Accelerator, base::RepeatingClosure>
+      AcceleratorCallbackMap;
+  typedef std::map<std::string, base::RepeatingClosure> CommandCallbackMap;
+
+  void Dispose();
+  // These take the accelerator as the string the app passed so that
+  // registration-resolved can report it back verbatim.
+  bool RegisterAll(const std::vector<std::string>& accelerators,
+                   const base::RepeatingClosure& callback);
+  bool Register(const std::string& accelerator_str,
+                const base::RepeatingClosure& callback);
   bool IsRegistered(const ui::Accelerator& accelerator);
   void Unregister(const ui::Accelerator& accelerator);
   void UnregisterSome(const std::vector<ui::Accelerator>& accelerators);
   void UnregisterAll();
+  void UnregisterAllInternal();
+  void SetSuspended(bool suspend);
+  bool IsSuspended();
 
-  // GlobalShortcutListener::Observer implementation.
+  // GlobalAcceleratorListener::Observer implementation.
   void OnKeyPressed(const ui::Accelerator& accelerator) override;
+  void ExecuteCommand(const extensions::ExtensionId& extension_id,
+                      const std::string& command_id) override;
+
+  // Called when an externally-handled registration (Wayland portal) resolves.
+  void OnRegistrationResolved(const std::string& accelerator_group_id,
+                              bool bound);
+  void EmitRegistrationResolved(const std::string& accelerator, bool bound);
 
   AcceleratorCallbackMap accelerator_callback_map_;
+  CommandCallbackMap command_callback_map_;
+  // Maps accelerator group ids to the accelerator string the app registered.
+  // Also scopes registration-resolved to shortcuts registered via this module.
+  std::map<std::string, std::string> registered_accelerators_;
+  bool is_disposed_ = false;
+  bool registration_resolved_callback_set_ = false;
 
-  DISALLOW_COPY_AND_ASSIGN(GlobalShortcut);
+  gin::WeakCellFactory<GlobalShortcut> weak_factory_{this};
 };
 
-}  // namespace api
+}  // namespace electron::api
 
-}  // namespace electron
-
-#endif  // SHELL_BROWSER_API_ELECTRON_API_GLOBAL_SHORTCUT_H_
+#endif  // ELECTRON_SHELL_BROWSER_API_ELECTRON_API_GLOBAL_SHORTCUT_H_

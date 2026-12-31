@@ -2,58 +2,61 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_ELECTRON_API_MENU_MAC_H_
-#define SHELL_BROWSER_API_ELECTRON_API_MENU_MAC_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_ELECTRON_API_MENU_MAC_H_
+#define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_MENU_MAC_H_
 
 #include "shell/browser/api/electron_api_menu.h"
 
 #include <map>
-#include <string>
 
+#include "gin/weak_cell.h"
 #import "shell/browser/ui/cocoa/electron_menu_controller.h"
-
-using base::scoped_nsobject;
+#include "v8/include/cppgc/persistent.h"
 
 namespace electron {
+class NativeWindow;
 
 namespace api {
+class WebFrameMain;
 
 class MenuMac : public Menu {
- protected:
+ public:
+  // Make public for cppgc::MakeGarbageCollected.
   explicit MenuMac(gin::Arguments* args);
   ~MenuMac() override;
 
+  void Trace(cppgc::Visitor*) const override;
+
+ protected:
+  // Menu
   void PopupAt(BaseWindow* window,
+               std::optional<WebFrameMain*> frame,
                int x,
                int y,
                int positioning_item,
+               ui::mojom::MenuSourceType source_type,
                base::OnceClosure callback) override;
   void PopupOnUI(const base::WeakPtr<NativeWindow>& native_window,
+                 cppgc::WeakPersistent<WebFrameMain> frame,
                  int32_t window_id,
                  int x,
                  int y,
                  int positioning_item,
                  base::OnceClosure callback);
   void ClosePopupAt(int32_t window_id) override;
-  void ClosePopupOnUI(int32_t window_id);
+  std::u16string GetAcceleratorTextAtForTesting(int index) const override;
 
  private:
-  friend class Menu;
-
+  void ClosePopupOnUI(int32_t window_id);
   void OnClosed(int32_t window_id, base::OnceClosure callback);
 
-  scoped_nsobject<ElectronMenuController> menu_controller_;
-
   // window ID -> open context menu
-  std::map<int32_t, scoped_nsobject<ElectronMenuController>> popup_controllers_;
+  std::map<int32_t, ElectronMenuController*> popup_controllers_;
 
-  base::WeakPtrFactory<MenuMac> weak_factory_;
-
-  DISALLOW_COPY_AND_ASSIGN(MenuMac);
+  gin::WeakCellFactory<MenuMac> weak_cell_factory_{this};
 };
 
 }  // namespace api
-
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_API_ELECTRON_API_MENU_MAC_H_
+#endif  // ELECTRON_SHELL_BROWSER_API_ELECTRON_API_MENU_MAC_H_

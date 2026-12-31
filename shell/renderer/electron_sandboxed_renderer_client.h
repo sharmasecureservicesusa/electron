@@ -1,16 +1,14 @@
 // Copyright (c) 2016 GitHub, Inc.
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
-#ifndef SHELL_RENDERER_ELECTRON_SANDBOXED_RENDERER_CLIENT_H_
-#define SHELL_RENDERER_ELECTRON_SANDBOXED_RENDERER_CLIENT_H_
+#ifndef ELECTRON_SHELL_RENDERER_ELECTRON_SANDBOXED_RENDERER_CLIENT_H_
+#define ELECTRON_SHELL_RENDERER_ELECTRON_SANDBOXED_RENDERER_CLIENT_H_
 
 #include <memory>
-#include <set>
-#include <string>
-#include <vector>
 
-#include "base/process/process_metrics.h"
+#include "shell/common/api/api.mojom.h"
 #include "shell/renderer/renderer_client_base.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 
 namespace electron {
 
@@ -19,41 +17,58 @@ class ElectronSandboxedRendererClient : public RendererClientBase {
   ElectronSandboxedRendererClient();
   ~ElectronSandboxedRendererClient() override;
 
-  void InitializeBindings(v8::Local<v8::Object> binding,
-                          v8::Local<v8::Context> context,
-                          bool is_main_frame);
+  // disable copy
+  ElectronSandboxedRendererClient(const ElectronSandboxedRendererClient&) =
+      delete;
+  ElectronSandboxedRendererClient& operator=(
+      const ElectronSandboxedRendererClient&) = delete;
+
+  // The `process`, `require` and `electron` module for the frame's preload
+  // scripts, then runs them.
+  void SetUpPreloadEnvironment(
+      v8::Isolate* isolate,
+      v8::Local<v8::Context> context,
+      content::RenderFrame* render_frame,
+      const mojom::RendererStartupDataPtr& startup_data);
   // electron::RendererClientBase:
-  void DidCreateScriptContext(v8::Handle<v8::Context> context,
+  void DidCreateScriptContext(v8::Isolate* isolate,
+                              v8::Local<v8::Context> context,
                               content::RenderFrame* render_frame) override;
-  void WillReleaseScriptContext(v8::Handle<v8::Context> context,
+  void WillReleaseScriptContext(v8::Isolate* isolate,
+                                v8::Local<v8::Context> context,
                                 content::RenderFrame* render_frame) override;
-  void SetupMainWorldOverrides(v8::Handle<v8::Context> context,
-                               content::RenderFrame* render_frame) override;
-  void SetupExtensionWorldOverrides(v8::Handle<v8::Context> context,
-                                    content::RenderFrame* render_frame,
-                                    int world_id) override;
   // content::ContentRendererClient:
+  bool HasScriptsToInject(content::RenderFrame* render_frame) const override;
   void RenderFrameCreated(content::RenderFrame*) override;
-  void RenderViewCreated(content::RenderView*) override;
   void RunScriptsAtDocumentStart(content::RenderFrame* render_frame) override;
   void RunScriptsAtDocumentEnd(content::RenderFrame* render_frame) override;
-  bool ShouldFork(blink::WebLocalFrame* frame,
-                  const GURL& url,
-                  const std::string& http_method,
-                  bool is_initial_navigation,
-                  bool is_server_redirect) override;
+  void WillEvaluateServiceWorkerOnWorkerThread(
+      blink::WebServiceWorkerContextProxy* context_proxy,
+      v8::Local<v8::Context> v8_context,
+      int64_t service_worker_version_id,
+      const GURL& service_worker_scope,
+      const GURL& script_url,
+      const blink::ServiceWorkerToken& service_worker_token) override;
+  void WillDestroyServiceWorkerContextOnWorkerThread(
+      v8::Local<v8::Context> context,
+      int64_t service_worker_version_id,
+      const GURL& service_worker_scope,
+      const GURL& script_url,
+      const blink::ServiceWorkerToken& service_worker_token) override;
+  std::unique_ptr<content::KeySystemSupportClient> GetSupportedKeySystems(
+      content::RenderFrame* render_frame,
+      media::GetSupportedKeySystemsCB cb) override;
 
  private:
-  std::unique_ptr<base::ProcessMetrics> metrics_;
+  void EmitProcessEvent(content::RenderFrame* render_frame,
+                        const char* event_name);
 
   // Getting main script context from web frame would lazily initializes
   // its script context. Doing so in a web page without scripts would trigger
   // assertion, so we have to keep a book of injected web frames.
-  std::set<content::RenderFrame*> injected_frames_;
-
-  DISALLOW_COPY_AND_ASSIGN(ElectronSandboxedRendererClient);
+  absl::flat_hash_set<content::RenderFrame*> injected_frames_;
 };
 
 }  // namespace electron
 
-#endif  // SHELL_RENDERER_ELECTRON_SANDBOXED_RENDERER_CLIENT_H_
+#endif  // ELECTRON_SHELL_RENDERER_ELECTRON_SANDBOXED_RENDERER_CLIENT_H_

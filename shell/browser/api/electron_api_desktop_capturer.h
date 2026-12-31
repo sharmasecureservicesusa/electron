@@ -2,24 +2,22 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_ELECTRON_API_DESKTOP_CAPTURER_H_
-#define SHELL_BROWSER_API_ELECTRON_API_DESKTOP_CAPTURER_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_ELECTRON_API_DESKTOP_CAPTURER_H_
+#define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_DESKTOP_CAPTURER_H_
 
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "chrome/browser/media/webrtc/desktop_media_list_observer.h"
-#include "chrome/browser/media/webrtc/native_desktop_media_list.h"
-#include "gin/handle.h"
+#include "base/timer/timer.h"
+#include "chrome/browser/media/webrtc/desktop_media_list.h"
+#include "gin/weak_cell.h"
 #include "gin/wrappable.h"
+#include "shell/common/gin_helper/self_keep_alive.h"
 
-namespace electron {
+namespace electron::api {
 
-namespace api {
-
-class DesktopCapturer : public gin::Wrappable<DesktopCapturer>,
-                        public DesktopMediaListObserver {
+class DesktopCapturer final : public gin::Wrappable<DesktopCapturer> {
  public:
   struct Source {
     DesktopMediaList::Source media_list_source;
@@ -28,55 +26,71 @@ class DesktopCapturer : public gin::Wrappable<DesktopCapturer>,
 
     // Whether or not this source should provide an icon.
     bool fetch_icon = false;
+
+    // ScreenCast portal restore token; empty when the source has none.
+    std::string restore_token;
   };
 
-  static gin::Handle<DesktopCapturer> Create(v8::Isolate* isolate);
+  static DesktopCapturer* Create(v8::Isolate* isolate);
+
+  static bool IsDisplayMediaSystemPickerAvailable();
+
+  [[nodiscard]] static std::string GetRestoreToken(
+      const std::string& source_id);
 
   void StartHandling(bool capture_window,
                      bool capture_screen,
                      const gfx::Size& thumbnail_size,
-                     bool fetch_window_icons);
+                     bool fetch_window_icons,
+                     bool persistent,
+                     const std::string& restore_token);
 
   // gin::Wrappable
-  static gin::WrapperInfo kWrapperInfo;
+  static const gin::WrapperInfo kWrapperInfo;
+  void Trace(cppgc::Visitor* visitor) const override;
+  const gin::WrapperInfo* wrapper_info() const override;
   gin::ObjectTemplateBuilder GetObjectTemplateBuilder(
       v8::Isolate* isolate) override;
-  const char* GetTypeName() override;
+  const char* GetHumanReadableName() const override;
 
- protected:
-  explicit DesktopCapturer(v8::Isolate* isolate);
+  // disable copy
+  DesktopCapturer(const DesktopCapturer&) = delete;
+  DesktopCapturer& operator=(const DesktopCapturer&) = delete;
+
+  // Make public for cppgc::MakeGarbageCollected.
+  DesktopCapturer();
   ~DesktopCapturer() override;
 
-  // DesktopMediaListObserver:
-  void OnSourceAdded(DesktopMediaList* list, int index) override {}
-  void OnSourceRemoved(DesktopMediaList* list, int index) override {}
-  void OnSourceMoved(DesktopMediaList* list,
-                     int old_index,
-                     int new_index) override {}
-  void OnSourceNameChanged(DesktopMediaList* list, int index) override {}
-  void OnSourceThumbnailChanged(DesktopMediaList* list, int index) override {}
-  void OnSourceUnchanged(DesktopMediaList* list) override;
-
  private:
-  void UpdateSourcesList(DesktopMediaList* list);
+  class ListObserver;
 
+  cppgc::Persistent<gin::WeakCell<DesktopCapturer>> WeakCallbackTarget();
+
+  void FinalizeList(std::unique_ptr<ListObserver>& observer,
+                    std::unique_ptr<DesktopMediaList>& list);
+  void OnListReady(DesktopMediaList::Type type);
+  void OnReadyTimeout();
+  void CollectSourcesFrom(DesktopMediaList* list);
+  void HandleFailure();
+  void HandleSuccess();
+
+  std::unique_ptr<ListObserver> window_observer_;
+  std::unique_ptr<ListObserver> screen_observer_;
   std::unique_ptr<DesktopMediaList> window_capturer_;
   std::unique_ptr<DesktopMediaList> screen_capturer_;
   std::vector<DesktopCapturer::Source> captured_sources_;
-  bool capture_window_ = false;
-  bool capture_screen_ = false;
+  int pending_lists_ = 0;
+  bool finished_ = false;
   bool fetch_window_icons_ = false;
-#if defined(OS_WIN)
+  base::OneShotTimer deadline_;
+#if BUILDFLAG(IS_WIN)
   bool using_directx_capturer_ = false;
-#endif  // defined(OS_WIN)
+#endif  // BUILDFLAG(IS_WIN)
 
-  base::WeakPtrFactory<DesktopCapturer> weak_ptr_factory_{this};
-
-  DISALLOW_COPY_AND_ASSIGN(DesktopCapturer);
+  gin_helper::SelfKeepAlive<DesktopCapturer> keep_alive_{this};
+  gin::WeakCellFactory<DesktopCapturer> weak_factory_{this};
 };
 
-}  // namespace api
+}  // namespace electron::api
 
-}  // namespace electron
-
-#endif  // SHELL_BROWSER_API_ELECTRON_API_DESKTOP_CAPTURER_H_
+#endif  // ELECTRON_SHELL_BROWSER_API_ELECTRON_API_DESKTOP_CAPTURER_H_

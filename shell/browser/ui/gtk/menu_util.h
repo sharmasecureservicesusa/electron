@@ -2,25 +2,29 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_UI_GTK_MENU_UTIL_H_
-#define SHELL_BROWSER_UI_GTK_MENU_UTIL_H_
+#ifndef ELECTRON_SHELL_BROWSER_UI_GTK_MENU_UTIL_H_
+#define ELECTRON_SHELL_BROWSER_UI_GTK_MENU_UTIL_H_
 
 #include <gtk/gtk.h>
 
 #include <string>
 
-#include "ui/gfx/image/image.h"
+#include "base/functional/callback_forward.h"
+#include "ui/base/glib/scoped_gsignal.h"
+
+namespace gfx {
+class Image;
+}
 
 namespace ui {
 class MenuModel;
 }
 
-namespace electron {
+namespace electron::gtkui {
 
-namespace gtkui {
+using MenuActivatedCallback = base::RepeatingCallback<void(GtkWidget*)>;
 
 // Builds GtkImageMenuItems.
-GtkWidget* BuildMenuItemWithImage(const std::string& label, GtkWidget* image);
 GtkWidget* BuildMenuItemWithImage(const std::string& label,
                                   const gfx::Image& icon);
 GtkWidget* BuildMenuItemWithLabel(const std::string& label);
@@ -34,8 +38,8 @@ GtkWidget* AppendMenuItemToMenu(int index,
                                 GtkWidget* menu_item,
                                 GtkWidget* menu,
                                 bool connect_to_activate,
-                                GCallback item_activated_cb,
-                                void* this_ptr);
+                                MenuActivatedCallback item_activated_cb,
+                                std::vector<ScopedGSignal>* signals);
 
 // Gets the ID of a menu item.
 // Returns true if the menu item has an ID.
@@ -49,15 +53,13 @@ void ExecuteCommand(ui::MenuModel* model, int id);
 // See comments in definition of SetMenuItemInfo for more info.
 void BuildSubmenuFromModel(ui::MenuModel* model,
                            GtkWidget* menu,
-                           GCallback item_activated_cb,
+                           MenuActivatedCallback item_activated_cb,
                            bool* block_activation,
-                           void* this_ptr);
+                           std::vector<ScopedGSignal>* signals);
 
 // Sets the check mark, enabled/disabled state and dynamic labels on menu items.
 void SetMenuItemInfo(GtkWidget* widget, void* block_activation_ptr);
 
-}  // namespace gtkui
+}  // namespace electron::gtkui
 
-}  // namespace electron
-
-#endif  // SHELL_BROWSER_UI_GTK_MENU_UTIL_H_
+#endif  // ELECTRON_SHELL_BROWSER_UI_GTK_MENU_UTIL_H_

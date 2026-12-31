@@ -2,6 +2,9 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
+// FIXME(samuelmaddock): refactor this class to use modern
+// Microsoft::WRL::ComPtr
+
 #include "shell/browser/ui/win/jump_list.h"
 
 #include <propkey.h>  // for PKEY_* constants
@@ -9,6 +12,7 @@
 #include "base/logging.h"
 #include "base/win/scoped_co_mem.h"
 #include "base/win/scoped_propvariant.h"
+#include "base/win/shlwapi.h"
 #include "base/win/win_util.h"
 
 namespace {
@@ -28,6 +32,13 @@ bool AppendTask(const JumpListItem& item, IObjectCollection* collection) {
       FAILED(link->SetDescription(item.description.c_str())))
     return false;
 
+  // SetDescription limits the size of the parameter to INFOTIPSIZE (1024),
+  // which suggests rejection when exceeding that limit, but experimentation
+  // has shown that descriptions longer than 260 characters cause a silent
+  // failure, despite SetDescription returning the success code S_OK.
+  if (item.description.size() > 260)
+    return false;
+
   if (!item.icon_path.empty() &&
       FAILED(link->SetIconLocation(item.icon_path.value().c_str(),
                                    item.icon_index)))
@@ -35,7 +46,7 @@ bool AppendTask(const JumpListItem& item, IObjectCollection* collection) {
 
   CComQIPtr<IPropertyStore> property_store(link);
   if (!base::win::SetStringValueForPropertyStore(property_store, PKEY_Title,
-                                                 item.title.c_str()))
+                                                 item.title))
     return false;
 
   return SUCCEEDED(collection->AddObject(link));
@@ -58,7 +69,7 @@ bool AppendFile(const JumpListItem& item, IObjectCollection* collection) {
   DCHECK(collection);
 
   CComPtr<IShellItem> file;
-  if (SUCCEEDED(SHCreateItemFromParsingName(item.path.value().c_str(), NULL,
+  if (SUCCEEDED(SHCreateItemFromParsingName(item.path.value().c_str(), nullptr,
                                             IID_PPV_ARGS(&file))))
     return SUCCEEDED(collection->AddObject(file));
 
@@ -85,7 +96,7 @@ bool ConvertShellLinkToJumpListItem(IShellLink* shell_link,
 
   item->type = JumpListItem::Type::kTask;
   wchar_t path[MAX_PATH];
-  if (FAILED(shell_link->GetPath(path, base::size(path), nullptr, 0)))
+  if (FAILED(shell_link->GetPath(path, std::size(path), nullptr, 0)))
     return false;
 
   item->path = base::FilePath(path);
@@ -103,18 +114,18 @@ bool ConvertShellLinkToJumpListItem(IShellLink* shell_link,
     item->title = prop.get().pwszVal;
   }
 
-  if (SUCCEEDED(shell_link->GetWorkingDirectory(path, base::size(path))))
+  if (SUCCEEDED(shell_link->GetWorkingDirectory(path, std::size(path))))
     item->working_dir = base::FilePath(path);
 
   int icon_index;
   if (SUCCEEDED(
-          shell_link->GetIconLocation(path, base::size(path), &icon_index))) {
+          shell_link->GetIconLocation(path, std::size(path), &icon_index))) {
     item->icon_path = base::FilePath(path);
     item->icon_index = icon_index;
   }
 
   wchar_t item_desc[INFOTIPSIZE];
-  if (SUCCEEDED(shell_link->GetDescription(item_desc, base::size(item_desc))))
+  if (SUCCEEDED(shell_link->GetDescription(item_desc, std::size(item_desc))))
     item->description = item_desc;
 
   return true;
@@ -127,7 +138,7 @@ void ConvertRemovedJumpListItems(IObjectArray* in,
   DCHECK(out);
 
   UINT removed_count;
-  if (SUCCEEDED(in->GetCount(&removed_count) && (removed_count > 0))) {
+  if (SUCCEEDED(in->GetCount(&removed_count)) && removed_count > 0) {
     out->reserve(removed_count);
     JumpListItem item;
     IShellItem* shell_item;
@@ -158,7 +169,7 @@ JumpListCategory::JumpListCategory() = default;
 JumpListCategory::JumpListCategory(const JumpListCategory&) = default;
 JumpListCategory::~JumpListCategory() = default;
 
-JumpList::JumpList(const base::string16& app_id) : app_id_(app_id) {
+JumpList::JumpList(const std::wstring& app_id) : app_id_(app_id) {
   destinations_.CoCreateInstance(CLSID_DestinationList);
 }
 
@@ -246,8 +257,8 @@ JumpListResult JumpList::AppendCategory(const JumpListCategory& category) {
           if (AppendSeparator(collection))
             ++appended_count;
         } else {
-          LOG(ERROR) << "Can't append separator to Jump List category "
-                     << "'" << category.name << "'. "
+          LOG(ERROR) << "Can't append separator to Jump List category " << "'"
+                     << category.name << "'. "
                      << "Separators are only allowed in the standard 'Tasks' "
                         "Jump List category.";
           result = JumpListResult::kCustomCategorySeparatorError;
@@ -285,18 +296,18 @@ JumpListResult JumpList::AppendCategory(const JumpListCategory& category) {
     HRESULT hr = destinations_->AppendCategory(category.name.c_str(), items);
     if (FAILED(hr)) {
       if (hr == static_cast<HRESULT>(0x80040F03)) {
-        LOG(ERROR) << "Failed to append custom category "
-                   << "'" << category.name << "' "
+        LOG(ERROR) << "Failed to append custom category " << "'"
+                   << category.name << "' "
                    << "to Jump List due to missing file type registration.";
         result = JumpListResult::kMissingFileTypeRegistrationError;
       } else if (hr == E_ACCESSDENIED) {
-        LOG(ERROR) << "Failed to append custom category "
-                   << "'" << category.name << "' "
+        LOG(ERROR) << "Failed to append custom category " << "'"
+                   << category.name << "' "
                    << "to Jump List due to system privacy settings.";
         result = JumpListResult::kCustomCategoryAccessDeniedError;
       } else {
-        LOG(ERROR) << "Failed to append custom category "
-                   << "'" << category.name << "' to Jump List.";
+        LOG(ERROR) << "Failed to append custom category " << "'"
+                   << category.name << "' to Jump List.";
         if (result == JumpListResult::kSuccess)
           result = JumpListResult::kGenericError;
       }

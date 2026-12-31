@@ -6,271 +6,350 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/command_line.h"
-#include "base/memory/ptr_util.h"
-#include "base/strings/string_number_conversions.h"
-#include "base/strings/utf_string_conversions.h"
+#include "base/containers/fixed_flat_map.h"
 #include "cc/base/switches.h"
-#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/content_switches.h"
 #include "electron/buildflags/buildflags.h"
 #include "net/base/filename_util.h"
 #include "sandbox/policy/switches.h"
+#include "shell/browser/api/electron_api_web_contents.h"
 #include "shell/browser/native_window.h"
-#include "shell/browser/web_view_manager.h"
+#include "shell/browser/session_preferences.h"
+#include "shell/common/color_util.h"
 #include "shell/common/gin_converters/value_converter.h"
 #include "shell/common/gin_helper/dictionary.h"
 #include "shell/common/options_switches.h"
 #include "shell/common/process_util.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/v8_cache_options.mojom.h"
+#include "third_party/blink/public/mojom/webpreferences/web_preferences.mojom.h"
 
-#if defined(OS_WIN)
+#if BUILDFLAG(IS_WIN)
 #include "ui/gfx/switches.h"
 #endif
 
-namespace {
+namespace gin {
 
-bool GetAsString(const base::Value* val,
-                 base::StringPiece path,
-                 std::string* out) {
-  if (val) {
-    auto* found = val->FindKeyOfType(path, base::Value::Type::STRING);
-    if (found) {
-      *out = found->GetString();
-      return true;
-    }
+template <>
+struct Converter<blink::mojom::AutoplayPolicy> {
+  static bool FromV8(v8::Isolate* isolate,
+                     v8::Local<v8::Value> val,
+                     blink::mojom::AutoplayPolicy* out) {
+    using Val = blink::mojom::AutoplayPolicy;
+    static constexpr auto Lookup =
+        base::MakeFixedFlatMap<std::string_view, Val>({
+            {"document-user-activation-required",
+             Val::kDocumentUserActivationRequired},
+            {"no-user-gesture-required", Val::kNoUserGestureRequired},
+            {"user-gesture-required", Val::kUserGestureRequired},
+        });
+    return FromV8WithLookup(isolate, val, Lookup, out);
   }
-  return false;
-}
+};
 
-bool GetAsString(const base::Value* val,
-                 base::StringPiece path,
-                 base::string16* out) {
-  if (val) {
-    auto* found = val->FindKeyOfType(path, base::Value::Type::STRING);
-    if (found) {
-      *out = base::UTF8ToUTF16(found->GetString());
-      return true;
-    }
+template <>
+struct Converter<blink::mojom::V8CacheOptions> {
+  static bool FromV8(v8::Isolate* isolate,
+                     v8::Local<v8::Value> val,
+                     blink::mojom::V8CacheOptions* out) {
+    using Val = blink::mojom::V8CacheOptions;
+    static constexpr auto Lookup =
+        base::MakeFixedFlatMap<std::string_view, Val>({
+            {"bypassHeatCheck", Val::kCodeWithoutHeatCheck},
+            {"bypassHeatCheckAndEagerCompile", Val::kFullCodeWithoutHeatCheck},
+            {"code", Val::kCode},
+            {"none", Val::kNone},
+        });
+    return FromV8WithLookup(isolate, val, Lookup, out);
   }
-  return false;
-}
+};
 
-bool GetAsInteger(const base::Value* val, base::StringPiece path, int* out) {
-  if (val) {
-    auto* found = val->FindKey(path);
-    if (found && found->is_int()) {
-      *out = found->GetInt();
-      return true;
-    } else if (found && found->is_string()) {
-      return base::StringToInt(found->GetString(), out);
-    }
-  }
-  return false;
-}
-
-bool GetAsAutoplayPolicy(const base::Value* val,
-                         base::StringPiece path,
-                         blink::mojom::AutoplayPolicy* out) {
-  std::string policy_str;
-  if (GetAsString(val, path, &policy_str)) {
-    if (policy_str == "no-user-gesture-required") {
-      *out = blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
-      return true;
-    } else if (policy_str == "user-gesture-required") {
-      *out = blink::mojom::AutoplayPolicy::kUserGestureRequired;
-      return true;
-    } else if (policy_str == "document-user-activation-required") {
-      *out = blink::mojom::AutoplayPolicy::kDocumentUserActivationRequired;
-      return true;
-    }
-    return false;
-  }
-  return false;
-}
-
-}  // namespace
+}  // namespace gin
 
 namespace electron {
 
+namespace {
+std::vector<WebContentsPreferences*>& Instances() {
+  static base::NoDestructor<std::vector<WebContentsPreferences*>> g_instances;
+  return *g_instances;
+}
+}  // namespace
+
 // static
-std::vector<WebContentsPreferences*> WebContentsPreferences::instances_;
+RendererProcessPreferences RendererProcessPreferences::From(
+    const gin_helper::Dictionary& web_preferences) {
+  RendererProcessPreferences prefs;
+  bool sandbox;
+  if (web_preferences.Get(options::kSandbox, &sandbox)) {
+    prefs.sandboxed = sandbox;
+  } else {
+    bool node_integration = false, node_integration_in_worker = false;
+    web_preferences.Get(options::kNodeIntegration, &node_integration);
+    web_preferences.Get(options::kNodeIntegrationInWorker,
+                        &node_integration_in_worker);
+    prefs.sandboxed = !(node_integration || node_integration_in_worker);
+  }
+  v8::Local<v8::Value> offscreen;
+  if (web_preferences.Get(options::kOffscreen, &offscreen))
+    prefs.offscreen = offscreen->IsObject() || offscreen->IsTrue();
+  web_preferences.Get(options::kExperimentalFeatures,
+                      &prefs.experimental_features);
+  web_preferences.Get(options::kNodeIntegrationInSubFrames,
+                      &prefs.node_integration_in_sub_frames);
+  web_preferences.Get(options::kCustomArgs, &prefs.custom_args);
+  std::string blink_features;
+  if (web_preferences.Get(options::kEnableBlinkFeatures, &blink_features))
+    prefs.enable_blink_features = blink_features;
+  if (web_preferences.Get(options::kDisableBlinkFeatures, &blink_features))
+    prefs.disable_blink_features = blink_features;
+#if BUILDFLAG(IS_MAC)
+  web_preferences.Get(options::kScrollBounce, &prefs.scroll_bounce);
+#endif
+  return prefs;
+}
+
+RendererProcessPreferences::RendererProcessPreferences() = default;
+RendererProcessPreferences::RendererProcessPreferences(
+    const RendererProcessPreferences&) = default;
+RendererProcessPreferences& RendererProcessPreferences::operator=(
+    const RendererProcessPreferences&) = default;
+RendererProcessPreferences::~RendererProcessPreferences() = default;
+
+void RendererProcessPreferences::AppendCommandLineSwitches(
+    base::CommandLine* command_line,
+    bool is_subframe) const {
+  if (experimental_features)
+    command_line->AppendSwitch(
+        ::switches::kEnableExperimentalWebPlatformFeatures);
+
+  // Sandbox can be enabled for renderer processes hosting cross-origin frames
+  // unless nodeIntegrationInSubFrames is enabled
+  bool can_sandbox_frame = is_subframe && !node_integration_in_sub_frames;
+
+  if (sandboxed || can_sandbox_frame) {
+    command_line->AppendSwitch(switches::kEnableSandbox);
+  } else if (!command_line->HasSwitch(switches::kEnableSandbox)) {
+    command_line->AppendSwitch(sandbox::policy::switches::kNoSandbox);
+    command_line->AppendSwitch(::switches::kNoZygote);
+  }
+
+#if BUILDFLAG(IS_MAC)
+  if (scroll_bounce)
+    command_line->AppendSwitch(switches::kScrollBounce);
+#endif
+
+  for (const auto& arg : custom_args)
+    if (!arg.empty())
+      command_line->AppendArg(arg);
+
+  if (enable_blink_features)
+    command_line->AppendSwitchASCII(::switches::kEnableBlinkFeatures,
+                                    *enable_blink_features);
+  if (disable_blink_features)
+    command_line->AppendSwitchASCII(::switches::kDisableBlinkFeatures,
+                                    *disable_blink_features);
+}
+
+bool RendererProcessPreferences::CanUseSpareRenderer() const {
+  const bool sandbox_forced = base::CommandLine::ForCurrentProcess()->HasSwitch(
+      switches::kEnableSandbox);
+  return (sandboxed || sandbox_forced) && !offscreen &&
+         !experimental_features &&
+#if BUILDFLAG(IS_MAC)
+         !scroll_bounce &&
+#endif
+         custom_args.empty() && !enable_blink_features &&
+         !disable_blink_features;
+}
 
 WebContentsPreferences::WebContentsPreferences(
     content::WebContents* web_contents,
     const gin_helper::Dictionary& web_preferences)
-    : web_contents_(web_contents) {
-  v8::Isolate* isolate = web_preferences.isolate();
-  gin_helper::Dictionary copied(isolate, web_preferences.GetHandle()->Clone());
-  // Following fields should not be stored.
-  copied.Delete("embedder");
-  copied.Delete("session");
-  copied.Delete("type");
-
-  gin::ConvertFromV8(isolate, copied.GetHandle(), &preference_);
-  web_contents->SetUserData(UserDataKey(), base::WrapUnique(this));
-
-  instances_.push_back(this);
-
-  // Set WebPreferences defaults onto the JS object
-  SetDefaultBoolIfUndefined(options::kPlugins, false);
-  SetDefaultBoolIfUndefined(options::kExperimentalFeatures, false);
-  SetDefaultBoolIfUndefined(options::kNodeIntegration, false);
-  SetDefaultBoolIfUndefined(options::kNodeIntegrationInSubFrames, false);
-  SetDefaultBoolIfUndefined(options::kNodeIntegrationInWorker, false);
-  SetDefaultBoolIfUndefined(options::kDisableHtmlFullscreenWindowResize, false);
-  SetDefaultBoolIfUndefined(options::kWebviewTag, false);
-  SetDefaultBoolIfUndefined(options::kSandbox, false);
-  SetDefaultBoolIfUndefined(options::kNativeWindowOpen, false);
-  if (IsUndefined(options::kContextIsolation)) {
-    node::Environment* env = node::Environment::GetCurrent(isolate);
-    EmitWarning(env,
-                "The default of contextIsolation is deprecated and will be "
-                "changing from false to true in a future release of Electron.  "
-                "See https://github.com/electron/electron/issues/23506 for "
-                "more information",
-                "electron");
-  }
-  SetDefaultBoolIfUndefined(options::kContextIsolation, false);
-  SetDefaultBoolIfUndefined(options::kWorldSafeExecuteJavaScript, false);
-  SetDefaultBoolIfUndefined(options::kJavaScript, true);
-  SetDefaultBoolIfUndefined(options::kImages, true);
-  SetDefaultBoolIfUndefined(options::kTextAreasAreResizable, true);
-  SetDefaultBoolIfUndefined(options::kWebGL, true);
-  SetDefaultBoolIfUndefined(options::kEnableWebSQL, true);
-  SetDefaultBoolIfUndefined(options::kEnablePreferredSizeMode, false);
-  bool webSecurity = true;
-  SetDefaultBoolIfUndefined(options::kWebSecurity, webSecurity);
-  // If webSecurity was explicitly set to false, let's inherit that into
-  // insecureContent
-  if (web_preferences.Get(options::kWebSecurity, &webSecurity) &&
-      !webSecurity) {
-    SetDefaultBoolIfUndefined(options::kAllowRunningInsecureContent, true);
-  } else {
-    SetDefaultBoolIfUndefined(options::kAllowRunningInsecureContent, false);
-  }
-#if defined(OS_MAC)
-  SetDefaultBoolIfUndefined(options::kScrollBounce, false);
-#endif
-  SetDefaultBoolIfUndefined(options::kOffscreen, false);
-#if BUILDFLAG(ENABLE_BUILTIN_SPELLCHECKER)
-  SetDefaultBoolIfUndefined(options::kSpellcheck, true);
-#endif
+    : content::WebContentsUserData<WebContentsPreferences>(*web_contents),
+      web_contents_(web_contents) {
+  Instances().push_back(this);
+  SetFromDictionary(web_preferences);
 
   // If this is a <webview> tag, and the embedder is offscreen-rendered, then
   // this WebContents is also offscreen-rendered.
-  int guest_instance_id = 0;
-  if (web_preferences.Get(options::kGuestInstanceID, &guest_instance_id)) {
-    auto* manager = WebViewManager::GetWebViewManager(web_contents);
-    if (manager) {
-      auto* embedder = manager->GetEmbedder(guest_instance_id);
-      if (embedder) {
-        auto* embedder_preferences = WebContentsPreferences::From(embedder);
-        if (embedder_preferences &&
-            embedder_preferences->IsEnabled(options::kOffscreen)) {
-          preference_.SetKey(options::kOffscreen, base::Value(true));
-        }
+  if (auto* api_web_contents = api::WebContents::From(web_contents_)) {
+    if (electron::api::WebContents* embedder = api_web_contents->embedder()) {
+      auto* embedder_preferences =
+          WebContentsPreferences::From(embedder->web_contents());
+      if (embedder_preferences && embedder_preferences->IsOffscreen()) {
+        renderer_.offscreen = true;
       }
     }
   }
-
-  SetDefaults();
 }
 
 WebContentsPreferences::~WebContentsPreferences() {
-  instances_.erase(std::remove(instances_.begin(), instances_.end(), this),
-                   instances_.end());
-}
-
-void WebContentsPreferences::SetDefaults() {
-  if (IsEnabled(options::kSandbox)) {
-    SetBool(options::kNativeWindowOpen, true);
-  }
-
-  last_preference_ = preference_.Clone();
-}
-
-bool WebContentsPreferences::IsUndefined(base::StringPiece key) {
-  return !preference_.FindKeyOfType(key, base::Value::Type::BOOLEAN);
-}
-
-bool WebContentsPreferences::SetDefaultBoolIfUndefined(base::StringPiece key,
-                                                       bool val) {
-  auto* current_value =
-      preference_.FindKeyOfType(key, base::Value::Type::BOOLEAN);
-  if (current_value) {
-    return current_value->GetBool();
-  } else {
-    preference_.SetKey(key, base::Value(val));
-    return val;
-  }
-}
-
-void WebContentsPreferences::SetBool(base::StringPiece key, bool value) {
-  preference_.SetKey(key, base::Value(value));
-}
-
-bool WebContentsPreferences::IsEnabled(base::StringPiece name,
-                                       bool default_value) const {
-  auto* current_value =
-      preference_.FindKeyOfType(name, base::Value::Type::BOOLEAN);
-  if (current_value)
-    return current_value->GetBool();
-  return default_value;
-}
-
-void WebContentsPreferences::Merge(const base::DictionaryValue& extend) {
-  if (preference_.is_dict())
-    static_cast<base::DictionaryValue*>(&preference_)->MergeDictionary(&extend);
-
-  SetDefaults();
+  std::erase(Instances(), this);
 }
 
 void WebContentsPreferences::Clear() {
-  if (preference_.is_dict())
-    static_cast<base::DictionaryValue*>(&preference_)->Clear();
+  plugins_ = false;
+  renderer_ = RendererProcessPreferences();
+  node_integration_ = false;
+  node_integration_in_worker_ = false;
+  disable_html_fullscreen_window_resize_ = false;
+  webview_tag_ = false;
+  context_isolation_ = true;
+  javascript_ = true;
+  images_ = true;
+  text_areas_are_resizable_ = true;
+  webgl_ = true;
+  enable_preferred_size_mode_ = false;
+  web_security_ = true;
+  allow_running_insecure_content_ = false;
+  navigate_on_drag_drop_ = false;
+  autoplay_policy_ = blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
+  default_font_family_.clear();
+  default_font_size_ = std::nullopt;
+  default_monospace_font_size_ = std::nullopt;
+  minimum_font_size_ = std::nullopt;
+  default_encoding_ = std::nullopt;
+  is_webview_ = false;
+  disable_popups_ = false;
+  disable_dialogs_ = false;
+  safe_dialogs_ = false;
+  safe_dialogs_message_ = std::nullopt;
+  ignore_menu_shortcuts_ = false;
+  background_color_ = std::nullopt;
+  image_animation_policy_ =
+      blink::mojom::ImageAnimationPolicy::kImageAnimationPolicyAllowed;
+  preload_path_ = std::nullopt;
+  v8_cache_options_ = blink::mojom::V8CacheOptions::kDefault;
+  focus_on_navigation_ = true;
+  disable_wake_locks_ = false;
+  default_minimum_page_scale_factor_ = std::nullopt;
+  default_maximum_page_scale_factor_ = std::nullopt;
+
+#if BUILDFLAG(ENABLE_BUILTIN_SPELLCHECKER)
+  spellcheck_ = true;
+#endif
 }
 
-bool WebContentsPreferences::GetPreference(base::StringPiece name,
-                                           std::string* value) const {
-  return GetAsString(&preference_, name, value);
-}
+void WebContentsPreferences::SetFromDictionary(
+    const gin_helper::Dictionary& web_preferences) {
+  Clear();
 
-bool WebContentsPreferences::GetPreloadPath(base::FilePath* path) const {
-  DCHECK(path);
+  renderer_ = RendererProcessPreferences::From(web_preferences);
+  web_preferences.Get(options::kPlugins, &plugins_);
+  web_preferences.Get(options::kNodeIntegration, &node_integration_);
+  web_preferences.Get(options::kNodeIntegrationInWorker,
+                      &node_integration_in_worker_);
+  web_preferences.Get(options::kDisableHtmlFullscreenWindowResize,
+                      &disable_html_fullscreen_window_resize_);
+  web_preferences.Get(options::kWebviewTag, &webview_tag_);
+  web_preferences.Get(options::kContextIsolation, &context_isolation_);
+  web_preferences.Get(options::kJavaScript, &javascript_);
+  web_preferences.Get(options::kImages, &images_);
+  web_preferences.Get(options::kTextAreasAreResizable,
+                      &text_areas_are_resizable_);
+  web_preferences.Get(options::kWebGL, &webgl_);
+  web_preferences.Get(options::kEnablePreferredSizeMode,
+                      &enable_preferred_size_mode_);
+  web_preferences.Get(options::kWebSecurity, &web_security_);
+  if (!web_preferences.Get(options::kAllowRunningInsecureContent,
+                           &allow_running_insecure_content_) &&
+      !web_security_)
+    allow_running_insecure_content_ = true;
+  web_preferences.Get(options::kNavigateOnDragDrop, &navigate_on_drag_drop_);
+  web_preferences.Get("autoplayPolicy", &autoplay_policy_);
+  web_preferences.Get("defaultFontFamily", &default_font_family_);
+  int size;
+  if (web_preferences.Get("defaultFontSize", &size))
+    default_font_size_ = size;
+  if (web_preferences.Get("defaultMonospaceFontSize", &size))
+    default_monospace_font_size_ = size;
+  if (web_preferences.Get("minimumFontSize", &size))
+    minimum_font_size_ = size;
+  std::string encoding;
+  if (web_preferences.Get("defaultEncoding", &encoding))
+    default_encoding_ = encoding;
+  web_preferences.Get("disablePopups", &disable_popups_);
+  web_preferences.Get("disableDialogs", &disable_dialogs_);
+  web_preferences.Get("safeDialogs", &safe_dialogs_);
+  // preferences don't save a transparency option,
+  // apply any existing transparency setting to background_color_
+  bool transparent;
+  if (web_preferences.Get(options::kTransparent, &transparent) && transparent) {
+    background_color_ = SK_ColorTRANSPARENT;
+  }
+  std::string background_color;
+  if (web_preferences.GetHidden(options::kBackgroundColor, &background_color))
+    background_color_ = ParseCSSColor(background_color).value_or(SK_ColorWHITE);
+  std::string safe_dialogs_message;
+  if (web_preferences.Get("safeDialogsMessage", &safe_dialogs_message))
+    safe_dialogs_message_ = safe_dialogs_message;
+  web_preferences.Get("ignoreMenuShortcuts", &ignore_menu_shortcuts_);
+
   base::FilePath::StringType preload_path;
-  if (GetAsString(&preference_, options::kPreloadScript, &preload_path)) {
+  if (web_preferences.Get(options::kPreloadScript, &preload_path)) {
     base::FilePath preload(preload_path);
     if (preload.IsAbsolute()) {
-      *path = std::move(preload);
-      return true;
+      preload_path_ = preload;
     } else {
       LOG(ERROR) << "preload script must have absolute path.";
     }
-  } else if (GetAsString(&preference_, options::kPreloadURL, &preload_path)) {
-    // Translate to file path if there is "preload-url" option.
-    base::FilePath preload;
-    if (net::FileURLToFilePath(GURL(preload_path), &preload)) {
-      *path = std::move(preload);
-      return true;
-    } else {
-      LOG(ERROR) << "preload url must be file:// protocol.";
-    }
+  }
+
+  std::string type;
+  if (web_preferences.Get(options::kType, &type)) {
+    is_webview_ = type == "webview";
+  }
+
+  web_preferences.Get("v8CacheOptions", &v8_cache_options_);
+
+  web_preferences.Get(options::kFocusOnNavigation, &focus_on_navigation_);
+
+  web_preferences.Get(options::kDisableWakeLocks, &disable_wake_locks_);
+
+#if BUILDFLAG(ENABLE_BUILTIN_SPELLCHECKER)
+  web_preferences.Get(options::kSpellcheck, &spellcheck_);
+#endif
+
+  SaveLastPreferences();
+}
+
+void WebContentsPreferences::SetVisualZoomLevelLimits(double min_level,
+                                                      double max_level) {
+  default_minimum_page_scale_factor_ = static_cast<float>(min_level);
+  default_maximum_page_scale_factor_ = static_cast<float>(max_level);
+}
+
+bool WebContentsPreferences::SetImageAnimationPolicy(std::string policy) {
+  if (policy == "animate") {
+    image_animation_policy_ =
+        blink::mojom::ImageAnimationPolicy::kImageAnimationPolicyAllowed;
+    return true;
+  } else if (policy == "animateOnce") {
+    image_animation_policy_ =
+        blink::mojom::ImageAnimationPolicy::kImageAnimationPolicyAnimateOnce;
+    return true;
+  } else if (policy == "noAnimation") {
+    image_animation_policy_ =
+        blink::mojom::ImageAnimationPolicy::kImageAnimationPolicyNoAnimation;
+    return true;
   }
   return false;
 }
 
 // static
 content::WebContents* WebContentsPreferences::GetWebContentsFromProcessID(
-    int process_id) {
-  for (WebContentsPreferences* preferences : instances_) {
+    content::ChildProcessId process_id) {
+  for (WebContentsPreferences* preferences : Instances()) {
     content::WebContents* web_contents = preferences->web_contents_;
-    if (web_contents->GetMainFrame()->GetProcess()->GetID() == process_id)
+    if (web_contents->GetPrimaryMainFrame()->GetProcess()->GetID() ==
+        process_id)
       return web_contents;
   }
   return nullptr;
@@ -284,236 +363,176 @@ WebContentsPreferences* WebContentsPreferences::From(
   return FromWebContents(web_contents);
 }
 
+// static
+bool WebContentsPreferences::IsSandboxed(
+    const gin_helper::Dictionary& web_preferences) {
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          switches::kEnableSandbox)) {
+    return true;
+  }
+  return RendererProcessPreferences::From(web_preferences).sandboxed;
+}
+
+// static
+bool WebContentsPreferences::ShouldUseSandbox(
+    content::WebContents* web_contents) {
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          switches::kEnableSandbox)) {
+    return true;
+  }
+  auto* prefs = From(web_contents);
+  return !prefs || prefs->IsSandboxed();
+}
+
 void WebContentsPreferences::AppendCommandLineSwitches(
     base::CommandLine* command_line,
     bool is_subframe) {
-  // Experimental flags.
-  if (IsEnabled(options::kExperimentalFeatures))
-    command_line->AppendSwitch(
-        ::switches::kEnableExperimentalWebPlatformFeatures);
-
-  // Sandbox can be enabled for renderer processes hosting cross-origin frames
-  // unless nodeIntegrationInSubFrames is enabled
-  bool can_sandbox_frame =
-      is_subframe && !IsEnabled(options::kNodeIntegrationInSubFrames);
-
-  if (IsEnabled(options::kSandbox) || can_sandbox_frame) {
-    command_line->AppendSwitch(switches::kEnableSandbox);
-  } else if (!command_line->HasSwitch(switches::kEnableSandbox)) {
-    command_line->AppendSwitch(sandbox::policy::switches::kNoSandbox);
-    command_line->AppendSwitch(::switches::kNoZygote);
-  }
-
-  // Custom args for renderer process
-  auto* customArgs =
-      preference_.FindKeyOfType(options::kCustomArgs, base::Value::Type::LIST);
-  if (customArgs) {
-    for (const auto& customArg : customArgs->GetList()) {
-      if (customArg.is_string())
-        command_line->AppendArg(customArg.GetString());
-    }
-  }
-
-  // --offscreen
-  // TODO(loc): Offscreen is duplicated in WebPreferences because it's needed
-  // earlier than we can get WebPreferences at the moment.
-  if (IsEnabled(options::kOffscreen)) {
-    command_line->AppendSwitch(options::kOffscreen);
-  }
-
-#if defined(OS_MAC)
-  // Enable scroll bounce.
-  if (IsEnabled(options::kScrollBounce))
-    command_line->AppendSwitch(switches::kScrollBounce);
-#endif
-
-  // Custom command line switches.
-  auto* args =
-      preference_.FindKeyOfType("commandLineSwitches", base::Value::Type::LIST);
-  if (args) {
-    for (const auto& arg : args->GetList()) {
-      if (arg.is_string()) {
-        const auto& arg_val = arg.GetString();
-        if (!arg_val.empty())
-          command_line->AppendSwitch(arg_val);
-      }
-    }
-  }
-
-  std::string s;
-  // Enable blink features.
-  if (GetAsString(&preference_, options::kEnableBlinkFeatures, &s))
-    command_line->AppendSwitchASCII(::switches::kEnableBlinkFeatures, s);
-
-  // Disable blink features.
-  if (GetAsString(&preference_, options::kDisableBlinkFeatures, &s))
-    command_line->AppendSwitchASCII(::switches::kDisableBlinkFeatures, s);
-
-  if (IsEnabled(options::kNodeIntegrationInWorker))
-    command_line->AppendSwitch(switches::kNodeIntegrationInWorker);
+  renderer_.AppendCommandLineSwitches(command_line, is_subframe);
 
   // We are appending args to a webContents so let's save the current state
   // of our preferences object so that during the lifetime of the WebContents
-  // we can fetch the options used to initally configure the WebContents
-  last_preference_ = preference_.Clone();
+  // we can fetch the options used to initially configure the WebContents
+  // last_preference_ = preference_.Clone();
+  SaveLastPreferences();
+}
+
+void WebContentsPreferences::SaveLastPreferences() {
+  base::DictValue dict;
+  dict.Set(options::kNodeIntegration, node_integration_);
+  dict.Set(options::kNodeIntegrationInWorker, node_integration_in_worker_);
+  dict.Set(options::kNodeIntegrationInSubFrames,
+           renderer_.node_integration_in_sub_frames);
+  dict.Set(options::kSandbox, IsSandboxed());
+  dict.Set(options::kContextIsolation, context_isolation_);
+  dict.Set(options::kJavaScript, javascript_);
+  dict.Set(options::kWebviewTag, webview_tag_);
+  dict.Set("disablePopups", disable_popups_);
+  dict.Set(options::kWebSecurity, web_security_);
+  dict.Set(options::kAllowRunningInsecureContent,
+           allow_running_insecure_content_);
+  dict.Set(options::kExperimentalFeatures, renderer_.experimental_features);
+  dict.Set(options::kEnableBlinkFeatures,
+           renderer_.enable_blink_features.value_or(""));
+  dict.Set("disableDialogs", disable_dialogs_);
+  dict.Set("safeDialogs", safe_dialogs_);
+  dict.Set("safeDialogsMessage", safe_dialogs_message_.value_or(""));
+  dict.Set(options::kDisableWakeLocks, disable_wake_locks_);
+
+  last_web_preferences_ = base::Value(std::move(dict));
 }
 
 void WebContentsPreferences::OverrideWebkitPrefs(
-    blink::web_pref::WebPreferences* prefs) {
-  prefs->javascript_enabled =
-      IsEnabled(options::kJavaScript, true /* default_value */);
-  prefs->images_enabled = IsEnabled(options::kImages, true /* default_value */);
-  prefs->text_areas_are_resizable =
-      IsEnabled(options::kTextAreasAreResizable, true /* default_value */);
-  prefs->navigate_on_drag_drop =
-      IsEnabled(options::kNavigateOnDragDrop, false /* default_value */);
-  if (!GetAsAutoplayPolicy(&preference_, "autoplayPolicy",
-                           &prefs->autoplay_policy)) {
-    prefs->autoplay_policy =
-        blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
-  }
+    blink::web_pref::WebPreferences* prefs,
+    blink::RendererPreferences* renderer_prefs) {
+  prefs->javascript_enabled = javascript_;
+  prefs->images_enabled = images_;
+  prefs->animation_policy = image_animation_policy_;
+  prefs->text_areas_are_resizable = text_areas_are_resizable_;
+  prefs->autoplay_policy = autoplay_policy_;
+
+  // TODO: navigate_on_drag_drop was removed from web prefs in favor of the
+  // equivalent option in renderer prefs. this option should be deprecated from
+  // our API and then removed here.
+  renderer_prefs->can_accept_load_drops = navigate_on_drag_drop_;
 
   // Check if webgl should be enabled.
-  bool is_webgl_enabled = IsEnabled(options::kWebGL, true /* default_value */);
-  prefs->webgl1_enabled = is_webgl_enabled;
-  prefs->webgl2_enabled = is_webgl_enabled;
+  prefs->webgl1_enabled = webgl_;
+  prefs->webgl2_enabled = webgl_;
 
   // Check if web security should be enabled.
-  bool is_web_security_enabled =
-      IsEnabled(options::kWebSecurity, true /* default_value */);
-  prefs->web_security_enabled = is_web_security_enabled;
-  prefs->allow_running_insecure_content =
-      IsEnabled(options::kAllowRunningInsecureContent,
-                !is_web_security_enabled /* default_value */);
+  prefs->web_security_enabled = web_security_;
+  prefs->allow_running_insecure_content = allow_running_insecure_content_;
 
-  auto* fonts_dict = preference_.FindKeyOfType("defaultFontFamily",
-                                               base::Value::Type::DICTIONARY);
-  if (fonts_dict) {
-    base::string16 font;
-    if (GetAsString(fonts_dict, "standard", &font))
-      prefs->standard_font_family_map[blink::web_pref::kCommonScript] = font;
-    if (GetAsString(fonts_dict, "serif", &font))
-      prefs->serif_font_family_map[blink::web_pref::kCommonScript] = font;
-    if (GetAsString(fonts_dict, "sansSerif", &font))
-      prefs->sans_serif_font_family_map[blink::web_pref::kCommonScript] = font;
-    if (GetAsString(fonts_dict, "monospace", &font))
-      prefs->fixed_font_family_map[blink::web_pref::kCommonScript] = font;
-    if (GetAsString(fonts_dict, "cursive", &font))
-      prefs->cursive_font_family_map[blink::web_pref::kCommonScript] = font;
-    if (GetAsString(fonts_dict, "fantasy", &font))
-      prefs->fantasy_font_family_map[blink::web_pref::kCommonScript] = font;
+  if (!default_font_family_.empty()) {
+    if (auto iter = default_font_family_.find("standard");
+        iter != default_font_family_.end())
+      prefs->standard_font_family_map[blink::web_pref::kCommonScript] =
+          iter->second;
+    if (auto iter = default_font_family_.find("serif");
+        iter != default_font_family_.end())
+      prefs->serif_font_family_map[blink::web_pref::kCommonScript] =
+          iter->second;
+    if (auto iter = default_font_family_.find("sansSerif");
+        iter != default_font_family_.end())
+      prefs->sans_serif_font_family_map[blink::web_pref::kCommonScript] =
+          iter->second;
+    if (auto iter = default_font_family_.find("monospace");
+        iter != default_font_family_.end())
+      prefs->fixed_font_family_map[blink::web_pref::kCommonScript] =
+          iter->second;
+    if (auto iter = default_font_family_.find("cursive");
+        iter != default_font_family_.end())
+      prefs->cursive_font_family_map[blink::web_pref::kCommonScript] =
+          iter->second;
+    if (auto iter = default_font_family_.find("fantasy");
+        iter != default_font_family_.end())
+      prefs->fantasy_font_family_map[blink::web_pref::kCommonScript] =
+          iter->second;
+    if (auto iter = default_font_family_.find("math");
+        iter != default_font_family_.end())
+      prefs->math_font_family_map[blink::web_pref::kCommonScript] =
+          iter->second;
   }
 
-  int size;
-  if (GetAsInteger(&preference_, "defaultFontSize", &size))
-    prefs->default_font_size = size;
-  if (GetAsInteger(&preference_, "defaultMonospaceFontSize", &size))
-    prefs->default_fixed_font_size = size;
-  if (GetAsInteger(&preference_, "minimumFontSize", &size))
-    prefs->minimum_font_size = size;
-  std::string encoding;
-  if (GetAsString(&preference_, "defaultEncoding", &encoding))
-    prefs->default_encoding = encoding;
-
-  // --background-color.
-  std::string color;
-  if (GetAsString(&preference_, options::kBackgroundColor, &color)) {
-    prefs->background_color = color;
-  } else if (!IsEnabled(options::kOffscreen)) {
-    prefs->background_color = "#fff";
-  }
-
-  // Pass the opener's window id.
-  int opener_id;
-  if (GetAsInteger(&preference_, options::kOpenerID, &opener_id))
-    prefs->opener_id = opener_id;
+  if (default_font_size_)
+    prefs->default_font_size = *default_font_size_;
+  if (default_monospace_font_size_)
+    prefs->default_fixed_font_size = *default_monospace_font_size_;
+  if (minimum_font_size_)
+    prefs->minimum_font_size = *minimum_font_size_;
+  if (default_encoding_)
+    prefs->default_encoding = *default_encoding_;
 
   // Run Electron APIs and preload script in isolated world
-  prefs->context_isolation = IsEnabled(options::kContextIsolation);
-
-#if BUILDFLAG(ENABLE_REMOTE_MODULE)
-  // Whether to enable the remote module
-  prefs->enable_remote_module = IsEnabled(options::kEnableRemoteModule, false);
-#endif
-
-  prefs->world_safe_execute_javascript =
-      IsEnabled(options::kWorldSafeExecuteJavaScript);
-
-  int guest_instance_id = 0;
-  if (GetAsInteger(&preference_, options::kGuestInstanceID, &guest_instance_id))
-    prefs->guest_instance_id = guest_instance_id;
+  prefs->context_isolation = context_isolation_;
+  prefs->is_webview = is_webview_;
 
   prefs->hidden_page = false;
-  if (guest_instance_id) {
-    // Webview `document.visibilityState` tracks window visibility so we need
-    // to let it know if the window happens to be hidden right now.
-    auto* manager = WebViewManager::GetWebViewManager(web_contents_);
-    if (manager) {
-      auto* embedder = manager->GetEmbedder(guest_instance_id);
-      if (embedder) {
-        auto* relay = NativeWindowRelay::FromWebContents(embedder);
-        if (relay) {
-          auto* window = relay->GetNativeWindow();
-          if (window) {
-            const bool visible = window->IsVisible() && !window->IsMinimized();
-            if (!visible) {
-              prefs->hidden_page = true;
-            }
+  // Webview `document.visibilityState` tracks window visibility so we need
+  // to let it know if the window happens to be hidden right now.
+  if (auto* api_web_contents = api::WebContents::From(web_contents_)) {
+    if (electron::api::WebContents* embedder = api_web_contents->embedder()) {
+      if (auto* relay =
+              NativeWindowRelay::FromWebContents(embedder->web_contents())) {
+        if (auto* window = relay->GetNativeWindow()) {
+          const bool visible = window->IsVisible() && !window->IsMinimized();
+          if (!visible) {
+            prefs->hidden_page = true;
           }
         }
       }
     }
   }
 
-  prefs->offscreen = IsEnabled(options::kOffscreen);
-
-  // The preload script.
-  GetPreloadPath(&prefs->preload);
-
-  // Check if nativeWindowOpen is enabled.
-  prefs->native_window_open = IsEnabled(options::kNativeWindowOpen);
-
-  // Check if we have node integration specified.
-  prefs->node_integration = IsEnabled(options::kNodeIntegration);
-
-  // Whether to enable node integration in Worker.
-  prefs->node_integration_in_worker =
-      IsEnabled(options::kNodeIntegrationInWorker);
-
-  prefs->node_integration_in_sub_frames =
-      IsEnabled(options::kNodeIntegrationInSubFrames);
-
-#if BUILDFLAG(ENABLE_BUILTIN_SPELLCHECKER)
-  prefs->enable_spellcheck = IsEnabled(options::kSpellcheck);
+#if BUILDFLAG(IS_MAC)
+  // Native <select> popups are separate windows that an offscreen frame
+  // cannot capture; have Blink draw them into the page instead.
+  if (renderer_.offscreen)
+    prefs->should_disable_external_popups = true;
 #endif
 
-  // Check if plugins are enabled.
-  prefs->enable_plugins = IsEnabled(options::kPlugins);
+  prefs->node_integration = node_integration_;
+  prefs->node_integration_in_worker = node_integration_in_worker_;
+  prefs->node_integration_in_sub_frames =
+      renderer_.node_integration_in_sub_frames;
 
-  // Check if webview tag creation is enabled, default to nodeIntegration value.
-  prefs->webview_tag = IsEnabled(options::kWebviewTag);
+#if BUILDFLAG(ENABLE_BUILTIN_SPELLCHECKER)
+  prefs->enable_spellcheck = spellcheck_;
+#endif
 
-  // Whether to allow the WebSQL api
-  prefs->enable_websql = IsEnabled(options::kEnableWebSQL);
+  prefs->enable_plugins = plugins_;
+  prefs->webview_tag = webview_tag_;
 
-  std::string v8_cache_options;
-  if (GetAsString(&preference_, "v8CacheOptions", &v8_cache_options)) {
-    if (v8_cache_options == "none") {
-      prefs->v8_cache_options = blink::mojom::V8CacheOptions::kNone;
-    } else if (v8_cache_options == "code") {
-      prefs->v8_cache_options = blink::mojom::V8CacheOptions::kCode;
-    } else if (v8_cache_options == "bypassHeatCheck") {
-      prefs->v8_cache_options =
-          blink::mojom::V8CacheOptions::kCodeWithoutHeatCheck;
-    } else if (v8_cache_options == "bypassHeatCheckAndEagerCompile") {
-      prefs->v8_cache_options =
-          blink::mojom::V8CacheOptions::kFullCodeWithoutHeatCheck;
-    } else {
-      prefs->v8_cache_options = blink::mojom::V8CacheOptions::kDefault;
-    }
-  }
+  prefs->v8_cache_options = v8_cache_options_;
+
+  if (default_minimum_page_scale_factor_)
+    prefs->default_minimum_page_scale_factor =
+        *default_minimum_page_scale_factor_;
+  if (default_maximum_page_scale_factor_)
+    prefs->default_maximum_page_scale_factor =
+        *default_maximum_page_scale_factor_;
 }
 
-WEB_CONTENTS_USER_DATA_KEY_IMPL(WebContentsPreferences)
+WEB_CONTENTS_USER_DATA_KEY_IMPL(WebContentsPreferences);
 
 }  // namespace electron

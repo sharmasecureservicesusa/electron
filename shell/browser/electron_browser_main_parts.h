@@ -2,48 +2,64 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_ELECTRON_BROWSER_MAIN_PARTS_H_
-#define SHELL_BROWSER_ELECTRON_BROWSER_MAIN_PARTS_H_
+#ifndef ELECTRON_SHELL_BROWSER_ELECTRON_BROWSER_MAIN_PARTS_H_
+#define ELECTRON_SHELL_BROWSER_ELECTRON_BROWSER_MAIN_PARTS_H_
 
-#include <list>
 #include <memory>
+#include <optional>
 #include <string>
 
-#include "base/callback.h"
-#include "base/metrics/field_trial.h"
-#include "base/timer/timer.h"
-#include "content/public/browser/browser_context.h"
+#include "base/functional/callback_forward.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/threading/platform_thread.h"
 #include "content/public/browser/browser_main_parts.h"
-#include "content/public/common/main_function_params.h"
 #include "electron/buildflags/buildflags.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "printing/buildflags/buildflags.h"
 #include "services/device/public/mojom/geolocation_control.mojom.h"
-#include "ui/views/layout/layout_provider.h"
 
-class BrowserProcess;
+#if BUILDFLAG(ENABLE_PRINTING)
+#include "printing/printing_context_linux.h"
+#endif
+
+class BrowserProcessImpl;
 class IconManager;
+
+namespace display {
+class Screen;
+class ScopedNativeScreen;
+}  // namespace display
 
 #if defined(USE_AURA)
 namespace wm {
 class WMState;
 }
-#endif
 
-#if defined(USE_X11)
-namespace ui {
-class GtkUiDelegate;
+namespace display {
+class Screen;
 }
 #endif
 
+namespace node {
+class Environment;
+}
+
+namespace ui {
+class LinuxUiGetter;
+class PortalSettingsLinux;
+class SelectFileDialogFactory;
+}  // namespace ui
+
+namespace views {
+class LayoutProvider;
+}  // namespace views
+
 namespace electron {
 
-class ElectronBrowserContext;
 class Browser;
 class ElectronBindings;
 class JavascriptEnvironment;
 class NodeBindings;
-class NodeEnvironment;
-class BridgeTaskRunner;
 
 #if BUILDFLAG(ENABLE_ELECTRON_EXTENSIONS)
 class ElectronExtensionsClient;
@@ -54,18 +70,18 @@ class ElectronExtensionsBrowserClient;
 class ViewsDelegate;
 #endif
 
-#if defined(OS_MAC)
+#if BUILDFLAG(IS_MAC)
 class ViewsDelegateMac;
-#endif
-
-#if defined(OS_LINUX)
-class DarkThemeObserver;
 #endif
 
 class ElectronBrowserMainParts : public content::BrowserMainParts {
  public:
-  explicit ElectronBrowserMainParts(const content::MainFunctionParams& params);
+  ElectronBrowserMainParts();
   ~ElectronBrowserMainParts() override;
+
+  // disable copy
+  ElectronBrowserMainParts(const ElectronBrowserMainParts&) = delete;
+  ElectronBrowserMainParts& operator=(const ElectronBrowserMainParts&) = delete;
 
   static ElectronBrowserMainParts* Get();
 
@@ -73,12 +89,7 @@ class ElectronBrowserMainParts : public content::BrowserMainParts {
   bool SetExitCode(int code);
 
   // Gets the exit code
-  int GetExitCode();
-
-  // Register a callback that should be destroyed before JavaScript environment
-  // gets destroyed.
-  // Returns a closure that can be used to remove |callback| from the list.
-  void RegisterDestructionCallback(base::OnceClosure callback);
+  int GetExitCode() const;
 
   // Returns the connection to GeolocationControl which can be
   // used to enable the location services once per client.
@@ -90,25 +101,31 @@ class ElectronBrowserMainParts : public content::BrowserMainParts {
   Browser* browser() { return browser_.get(); }
   BrowserProcessImpl* browser_process() { return fake_browser_process_.get(); }
 
+#if BUILDFLAG(IS_LINUX)
+  // Exits the browser cleanly when the display server or D-Bus session bus
+  // disconnects, with a watchdog fallback if shutdown hangs.
+  static void ExitOnSessionLoss();
+#endif
+
  protected:
   // content::BrowserMainParts:
   int PreEarlyInitialization() override;
   void PostEarlyInitialization() override;
   int PreCreateThreads() override;
   void ToolkitInitialized() override;
-  void PreMainMessageLoopRun() override;
-  bool MainMessageLoopRun(int* result_code) override;
-  void PreDefaultMainMessageLoopRun(base::OnceClosure quit_closure) override;
-  void PostMainMessageLoopStart() override;
+  int PreMainMessageLoopRun() override;
+  void WillRunMainMessageLoop(
+      std::unique_ptr<base::RunLoop>& run_loop) override;
+  void PostCreateMainMessageLoop() override;
   void PostMainMessageLoopRun() override;
-  void PreMainMessageLoopStart() override;
-  void PostCreateThreads() override;
+  void PreCreateMainMessageLoop() override;
+  int PostCreateThreads() override;
   void PostDestroyThreads() override;
 
  private:
-  void PreMainMessageLoopStartCommon();
+  void PreCreateMainMessageLoopCommon();
 
-#if defined(OS_POSIX)
+#if BUILDFLAG(IS_POSIX)
   // Set signal handlers.
   void HandleSIGCHLD();
   void InstallShutdownSignalHandlers(
@@ -116,13 +133,14 @@ class ElectronBrowserMainParts : public content::BrowserMainParts {
       const scoped_refptr<base::SingleThreadTaskRunner>& task_runner);
 #endif
 
-#if defined(OS_MAC)
+#if BUILDFLAG(IS_MAC)
   void FreeAppDelegate();
   void RegisterURLHandler();
   void InitializeMainNib();
+  static std::string GetCurrentSystemLocale();
 #endif
 
-#if defined(OS_MAC)
+#if BUILDFLAG(IS_MAC)
   std::unique_ptr<ViewsDelegateMac> views_delegate_;
 #else
   std::unique_ptr<ViewsDelegate> views_delegate_;
@@ -130,15 +148,16 @@ class ElectronBrowserMainParts : public content::BrowserMainParts {
 
 #if defined(USE_AURA)
   std::unique_ptr<wm::WMState> wm_state_;
+  std::unique_ptr<display::Screen> screen_;
 #endif
 
-#if defined(USE_X11)
-  std::unique_ptr<ui::GtkUiDelegate> gtk_ui_delegate_;
-#endif
+#if BUILDFLAG(IS_LINUX)
+  void JoinSystemFontConfigInit();
 
-#if defined(OS_LINUX)
-  // Used to notify the native theme of changes to dark mode.
-  std::unique_ptr<DarkThemeObserver> dark_theme_observer_;
+  base::PlatformThreadHandle system_fontconfig_thread_;
+
+  std::unique_ptr<ui::PortalSettingsLinux> portal_settings_;
+  std::unique_ptr<ui::LinuxUiGetter> linux_ui_getter_;
 #endif
 
   std::unique_ptr<views::LayoutProvider> layout_provider_;
@@ -146,32 +165,49 @@ class ElectronBrowserMainParts : public content::BrowserMainParts {
   // A fake BrowserProcess object that used to feed the source code from chrome.
   std::unique_ptr<BrowserProcessImpl> fake_browser_process_;
 
-  // Pointer to exit code.
-  int* exit_code_ = nullptr;
+  // A place to remember the exit code once the message loop is ready.
+  // Before then, we just exit() without any intermediate steps.
+  std::optional<int> exit_code_;
 
+  const std::unique_ptr<NodeBindings> node_bindings_;
+
+  // depends-on: node_bindings_
+  const std::unique_ptr<ElectronBindings> electron_bindings_;
+
+  // depends-on: node_bindings_
   std::unique_ptr<JavascriptEnvironment> js_env_;
+
+  // depends-on: js_env_'s isolate
+  std::shared_ptr<node::Environment> node_env_;
+
+  // depends-on: js_env_'s isolate
   std::unique_ptr<Browser> browser_;
-  std::unique_ptr<NodeBindings> node_bindings_;
-  std::unique_ptr<ElectronBindings> electron_bindings_;
-  std::unique_ptr<NodeEnvironment> node_env_;
+
   std::unique_ptr<IconManager> icon_manager_;
-  std::unique_ptr<base::FieldTrialList> field_trial_list_;
 
 #if BUILDFLAG(ENABLE_ELECTRON_EXTENSIONS)
   std::unique_ptr<ElectronExtensionsClient> extensions_client_;
   std::unique_ptr<ElectronExtensionsBrowserClient> extensions_browser_client_;
 #endif
 
-  // List of callbacks should be executed before destroying JS env.
-  std::list<base::OnceClosure> destructors_;
-
   mojo::Remote<device::mojom::GeolocationControl> geolocation_control_;
 
-  static ElectronBrowserMainParts* self_;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<display::ScopedNativeScreen> screen_;
+#endif
 
-  DISALLOW_COPY_AND_ASSIGN(ElectronBrowserMainParts);
+#if BUILDFLAG(ENABLE_PRINTING)
+  std::unique_ptr<printing::PrintingContextLinux::PrintDialogFactory>
+      print_dialog_factory_;
+#endif
+
+#if BUILDFLAG(IS_WIN)
+  std::unique_ptr<ui::SelectFileDialogFactory> select_file_dialog_factory_;
+#endif
+
+  static ElectronBrowserMainParts* self_;
 };
 
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_ELECTRON_BROWSER_MAIN_PARTS_H_
+#endif  // ELECTRON_SHELL_BROWSER_ELECTRON_BROWSER_MAIN_PARTS_H_

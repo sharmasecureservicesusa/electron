@@ -2,114 +2,170 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_ELECTRON_PERMISSION_MANAGER_H_
-#define SHELL_BROWSER_ELECTRON_PERMISSION_MANAGER_H_
+#ifndef ELECTRON_SHELL_BROWSER_ELECTRON_PERMISSION_MANAGER_H_
+#define ELECTRON_SHELL_BROWSER_ELECTRON_PERMISSION_MANAGER_H_
 
-#include <map>
 #include <memory>
 #include <vector>
 
-#include "base/callback.h"
 #include "base/containers/id_map.h"
+#include "base/functional/callback_forward.h"
 #include "base/values.h"
 #include "content/public/browser/permission_controller_delegate.h"
+#include "shell/common/electron_permission_type.h"
 
 namespace content {
 class WebContents;
 }
 
+namespace gin_helper {
+class Dictionary;
+}  // namespace gin_helper
+
+namespace v8 {
+class Object;
+template <typename T>
+class Local;
+}  // namespace v8
+
 namespace electron {
+
+class ElectronBrowserContext;
 
 class ElectronPermissionManager : public content::PermissionControllerDelegate {
  public:
   ElectronPermissionManager();
   ~ElectronPermissionManager() override;
 
-  using StatusCallback =
-      base::OnceCallback<void(blink::mojom::PermissionStatus)>;
-  using StatusesCallback = base::OnceCallback<void(
-      const std::vector<blink::mojom::PermissionStatus>&)>;
-  using RequestHandler = base::Callback<void(content::WebContents*,
-                                             content::PermissionType,
-                                             StatusCallback,
-                                             const base::Value&)>;
-  using CheckHandler = base::Callback<bool(content::WebContents*,
-                                           content::PermissionType,
-                                           const GURL& requesting_origin,
-                                           const base::Value&)>;
+  // disable copy
+  ElectronPermissionManager(const ElectronPermissionManager&) = delete;
+  ElectronPermissionManager& operator=(const ElectronPermissionManager&) =
+      delete;
+
+  using USBProtectedClasses = std::vector<uint8_t>;
+
+  using StatusCallback = base::OnceCallback<void(content::PermissionResult)>;
+  using StatusesCallback =
+      base::OnceCallback<void(const std::vector<content::PermissionResult>&)>;
+  using PairCallback = base::OnceCallback<void(base::DictValue)>;
+  using RequestHandler = base::RepeatingCallback<void(content::WebContents*,
+                                                      PermissionType,
+                                                      StatusCallback,
+                                                      const base::Value&)>;
+  using CheckHandler =
+      base::RepeatingCallback<bool(content::WebContents*,
+                                   PermissionType,
+                                   const GURL& requesting_origin,
+                                   const base::Value&)>;
+
+  using DeviceCheckHandler =
+      base::RepeatingCallback<bool(const v8::Local<v8::Object>&)>;
+
+  using ProtectedUSBHandler = base::RepeatingCallback<USBProtectedClasses(
+      const v8::Local<v8::Object>&)>;
+
+  using BluetoothPairingHandler =
+      base::RepeatingCallback<void(gin_helper::Dictionary, PairCallback)>;
+
+  static bool IsGeolocationDisabledViaCommandLine();
+
+  void RequestPermissionWithDetails(PermissionType permission,
+                                    content::RenderFrameHost* render_frame_host,
+                                    bool user_gesture,
+                                    base::DictValue details,
+                                    StatusCallback response_callback);
 
   // Handler to dispatch permission requests in JS.
   void SetPermissionRequestHandler(const RequestHandler& handler);
   void SetPermissionCheckHandler(const CheckHandler& handler);
+  void SetDevicePermissionHandler(const DeviceCheckHandler& handler);
+  void SetProtectedUSBHandler(const ProtectedUSBHandler& handler);
+  void SetBluetoothPairingHandler(const BluetoothPairingHandler& handler);
 
-  // content::PermissionControllerDelegate:
-  int RequestPermission(content::PermissionType permission,
-                        content::RenderFrameHost* render_frame_host,
-                        const GURL& requesting_origin,
-                        bool user_gesture,
-                        StatusCallback callback) override;
-  int RequestPermissionWithDetails(content::PermissionType permission,
-                                   content::RenderFrameHost* render_frame_host,
-                                   const GURL& requesting_origin,
-                                   bool user_gesture,
-                                   const base::DictionaryValue* details,
-                                   StatusCallback callback);
-  int RequestPermissions(
-      const std::vector<content::PermissionType>& permissions,
-      content::RenderFrameHost* render_frame_host,
-      const GURL& requesting_origin,
-      bool user_gesture,
-      StatusesCallback callback) override;
-  int RequestPermissionsWithDetails(
-      const std::vector<content::PermissionType>& permissions,
-      content::RenderFrameHost* render_frame_host,
-      const GURL& requesting_origin,
-      bool user_gesture,
-      const base::DictionaryValue* details,
-      StatusesCallback callback);
-  blink::mojom::PermissionStatus GetPermissionStatusForFrame(
-      content::PermissionType permission,
-      content::RenderFrameHost* render_frame_host,
-      const GURL& requesting_origin) override;
+  bool HasPermissionCheckHandler() const;
 
-  bool CheckPermissionWithDetails(content::PermissionType permission,
+  void CancelPendingRequests(content::WebContents* web_contents);
+
+  void CheckBluetoothDevicePair(gin_helper::Dictionary details,
+                                PairCallback pair_callback) const;
+
+  blink::mojom::PermissionStatus GetPermissionStatusForCurrentDocument(
+      PermissionType permission,
+      content::RenderFrameHost* render_frame_host) const;
+
+  bool CheckPermissionWithDetails(PermissionType permission,
                                   content::RenderFrameHost* render_frame_host,
                                   const GURL& requesting_origin,
-                                  const base::DictionaryValue* details) const;
+                                  base::DictValue details) const;
+
+  bool CheckDevicePermission(PermissionType permission,
+                             const url::Origin& origin,
+                             const base::Value& object,
+                             ElectronBrowserContext* browser_context) const;
+
+  void GrantDevicePermission(PermissionType permission,
+                             const url::Origin& origin,
+                             const base::Value& object,
+                             ElectronBrowserContext* browser_context) const;
+
+  void RevokeDevicePermission(PermissionType permission,
+                              const url::Origin& origin,
+                              const base::Value& object,
+                              ElectronBrowserContext* browser_context) const;
+
+  USBProtectedClasses CheckProtectedUSBClasses(
+      const USBProtectedClasses& classes) const;
 
  protected:
   void OnPermissionResponse(int request_id,
                             int permission_id,
-                            blink::mojom::PermissionStatus status);
+                            content::PermissionResult result);
 
   // content::PermissionControllerDelegate:
-  void ResetPermission(content::PermissionType permission,
+  void ResetPermission(blink::PermissionType permission,
                        const GURL& requesting_origin,
                        const GURL& embedding_origin) override;
   blink::mojom::PermissionStatus GetPermissionStatus(
-      content::PermissionType permission,
+      const blink::mojom::PermissionDescriptorPtr& permission_descriptor,
       const GURL& requesting_origin,
       const GURL& embedding_origin) override;
-  int SubscribePermissionStatusChange(
-      content::PermissionType permission,
+  void RequestPermissionsFromCurrentDocument(
       content::RenderFrameHost* render_frame_host,
-      const GURL& requesting_origin,
-      base::RepeatingCallback<void(blink::mojom::PermissionStatus)> callback)
-      override;
-  void UnsubscribePermissionStatusChange(int subscription_id) override;
+      const content::PermissionRequestDescription& request_description,
+      base::OnceCallback<void(const std::vector<content::PermissionResult>&)>
+          callback) override;
+  content::PermissionResult GetPermissionResultForOriginWithoutContext(
+      const blink::mojom::PermissionDescriptorPtr& permission_descriptor,
+      const url::Origin& requesting_origin,
+      const url::Origin& embedding_origin) override;
+  content::PermissionResult GetPermissionResultForCurrentDocument(
+      const blink::mojom::PermissionDescriptorPtr& permission_descriptor,
+      content::RenderFrameHost* render_frame_host,
+      bool should_include_device_status) override;
+  content::PermissionResult GetPermissionResultForWorker(
+      const blink::mojom::PermissionDescriptorPtr& permission_descriptor,
+      content::RenderProcessHost* render_process_host,
+      const GURL& worker_origin) override;
 
  private:
   class PendingRequest;
   using PendingRequestsMap = base::IDMap<std::unique_ptr<PendingRequest>>;
 
+  void RequestPermissionsWithDetails(
+      content::RenderFrameHost* render_frame_host,
+      std::vector<PermissionType> permissions,
+      base::DictValue details,
+      StatusesCallback callback);
+
   RequestHandler request_handler_;
   CheckHandler check_handler_;
+  DeviceCheckHandler device_permission_handler_;
+  ProtectedUSBHandler protected_usb_handler_;
+  BluetoothPairingHandler bluetooth_pairing_handler_;
 
   PendingRequestsMap pending_requests_;
-
-  DISALLOW_COPY_AND_ASSIGN(ElectronPermissionManager);
 };
 
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_ELECTRON_PERMISSION_MANAGER_H_
+#endif  // ELECTRON_SHELL_BROWSER_ELECTRON_PERMISSION_MANAGER_H_

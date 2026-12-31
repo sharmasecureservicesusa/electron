@@ -8,21 +8,48 @@
 #include <utility>
 #include <vector>
 
+#include "gin/persistent.h"
+#include "shell/browser/api/electron_api_event_emitter.h"
+#include "shell/browser/javascript_environment.h"
+#include "shell/browser/mac/in_app_purchase.h"
+#include "shell/browser/mac/in_app_purchase_product.h"
 #include "shell/common/gin_helper/dictionary.h"
+#include "shell/common/gin_helper/error_thrower.h"
 #include "shell/common/gin_helper/object_template_builder.h"
 #include "shell/common/gin_helper/promise.h"
+#include "shell/common/gin_helper/wrappable_pointer_tags.h"
 #include "shell/common/node_includes.h"
+#include "v8/include/cppgc/allocation.h"
+#include "v8/include/v8-cppgc.h"
 
 namespace gin {
+
+template <>
+struct Converter<in_app_purchase::PaymentDiscount> {
+  static v8::Local<v8::Value> ToV8(
+      v8::Isolate* isolate,
+      const in_app_purchase::PaymentDiscount& paymentDiscount) {
+    auto dict = gin_helper::Dictionary::CreateEmpty(isolate);
+    dict.Set("identifier", paymentDiscount.identifier);
+    dict.Set("keyIdentifier", paymentDiscount.keyIdentifier);
+    dict.Set("nonce", paymentDiscount.nonce);
+    dict.Set("signature", paymentDiscount.signature);
+    dict.Set("timestamp", paymentDiscount.timestamp);
+    return dict.GetHandle();
+  }
+};
 
 template <>
 struct Converter<in_app_purchase::Payment> {
   static v8::Local<v8::Value> ToV8(v8::Isolate* isolate,
                                    const in_app_purchase::Payment& payment) {
-    gin_helper::Dictionary dict = gin::Dictionary::CreateEmpty(isolate);
-    dict.SetHidden("simple", true);
+    auto dict = gin_helper::Dictionary::CreateEmpty(isolate);
     dict.Set("productIdentifier", payment.productIdentifier);
     dict.Set("quantity", payment.quantity);
+    dict.Set("applicationUsername", payment.applicationUsername);
+    if (payment.paymentDiscount.has_value()) {
+      dict.Set("paymentDiscount", payment.paymentDiscount.value());
+    }
     return dict.GetHandle();
   }
 };
@@ -31,8 +58,7 @@ template <>
 struct Converter<in_app_purchase::Transaction> {
   static v8::Local<v8::Value> ToV8(v8::Isolate* isolate,
                                    const in_app_purchase::Transaction& val) {
-    gin_helper::Dictionary dict = gin::Dictionary::CreateEmpty(isolate);
-    dict.SetHidden("simple", true);
+    auto dict = gin_helper::Dictionary::CreateEmpty(isolate);
     dict.Set("transactionIdentifier", val.transactionIdentifier);
     dict.Set("transactionDate", val.transactionDate);
     dict.Set("originalTransactionIdentifier",
@@ -46,26 +72,63 @@ struct Converter<in_app_purchase::Transaction> {
 };
 
 template <>
+struct Converter<in_app_purchase::ProductSubscriptionPeriod> {
+  static v8::Local<v8::Value> ToV8(
+      v8::Isolate* isolate,
+      const in_app_purchase::ProductSubscriptionPeriod&
+          productSubscriptionPeriod) {
+    auto dict = gin_helper::Dictionary::CreateEmpty(isolate);
+    dict.Set("numberOfUnits", productSubscriptionPeriod.numberOfUnits);
+    dict.Set("unit", productSubscriptionPeriod.unit);
+    return dict.GetHandle();
+  }
+};
+
+template <>
+struct Converter<in_app_purchase::ProductDiscount> {
+  static v8::Local<v8::Value> ToV8(
+      v8::Isolate* isolate,
+      const in_app_purchase::ProductDiscount& productDiscount) {
+    auto dict = gin_helper::Dictionary::CreateEmpty(isolate);
+    dict.Set("identifier", productDiscount.identifier);
+    dict.Set("type", productDiscount.type);
+    dict.Set("price", productDiscount.price);
+    dict.Set("priceLocale", productDiscount.priceLocale);
+    dict.Set("paymentMode", productDiscount.paymentMode);
+    dict.Set("numberOfPeriods", productDiscount.numberOfPeriods);
+    if (productDiscount.subscriptionPeriod.has_value()) {
+      dict.Set("subscriptionPeriod",
+               productDiscount.subscriptionPeriod.value());
+    }
+    return dict.GetHandle();
+  }
+};
+
+template <>
 struct Converter<in_app_purchase::Product> {
   static v8::Local<v8::Value> ToV8(v8::Isolate* isolate,
                                    const in_app_purchase::Product& val) {
-    gin_helper::Dictionary dict = gin::Dictionary::CreateEmpty(isolate);
-    dict.SetHidden("simple", true);
+    auto dict = gin_helper::Dictionary::CreateEmpty(isolate);
     dict.Set("productIdentifier", val.productIdentifier);
     dict.Set("localizedDescription", val.localizedDescription);
     dict.Set("localizedTitle", val.localizedTitle);
-    dict.Set("contentVersion", val.localizedTitle);
-    dict.Set("contentLengths", val.contentLengths);
 
     // Pricing Information
     dict.Set("price", val.price);
     dict.Set("formattedPrice", val.formattedPrice);
-
-    // Currency Information
     dict.Set("currencyCode", val.currencyCode);
-
+    if (val.introductoryPrice.has_value()) {
+      dict.Set("introductoryPrice", val.introductoryPrice.value());
+    }
+    dict.Set("discounts", val.discounts);
+    dict.Set("subscriptionGroupIdentifier", val.subscriptionGroupIdentifier);
+    if (val.subscriptionPeriod.has_value()) {
+      dict.Set("subscriptionPeriod", val.subscriptionPeriod.value());
+    }
     // Downloadable Content Information
     dict.Set("isDownloadable", val.isDownloadable);
+    dict.Set("downloadContentVersion", val.downloadContentVersion);
+    dict.Set("downloadContentLengths", val.downloadContentLengths);
 
     return dict.GetHandle();
   }
@@ -73,16 +136,22 @@ struct Converter<in_app_purchase::Product> {
 
 }  // namespace gin
 
-namespace electron {
+namespace electron::api {
 
-namespace api {
+gin::WrapperInfo InAppPurchase::kWrapperInfo =
+    electron::MakeWrapperInfo(electron::kElectronInAppPurchase);
 
-gin::WrapperInfo InAppPurchase::kWrapperInfo = {gin::kEmbedderNativeGin};
-
-#if defined(OS_MAC)
+#if BUILDFLAG(IS_MAC)
 // static
-gin::Handle<InAppPurchase> InAppPurchase::Create(v8::Isolate* isolate) {
-  return gin::CreateHandle(isolate, new InAppPurchase());
+InAppPurchase* InAppPurchase::Create(v8::Isolate* isolate) {
+  auto& allocation_handle = isolate->GetCppHeap()->GetAllocationHandle();
+  auto* in_app_purchase =
+      cppgc::MakeGarbageCollected<InAppPurchase>(allocation_handle);
+  in_app_purchase->StartObserving(base::BindRepeating(
+      &InAppPurchase::OnTransactionsUpdated,
+      gin::WrapPersistent(
+          in_app_purchase->weak_factory_.GetWeakCell(allocation_handle))));
+  return in_app_purchase;
 }
 
 gin::ObjectTemplateBuilder InAppPurchase::GetObjectTemplateBuilder(
@@ -101,13 +170,22 @@ gin::ObjectTemplateBuilder InAppPurchase::GetObjectTemplateBuilder(
       .SetMethod("getProducts", &InAppPurchase::GetProducts);
 }
 
-const char* InAppPurchase::GetTypeName() {
-  return "InAppPurchase";
+const gin::WrapperInfo* InAppPurchase::wrapper_info() const {
+  return &kWrapperInfo;
 }
 
-InAppPurchase::InAppPurchase() {}
+const char* InAppPurchase::GetHumanReadableName() const {
+  return "Electron / InAppPurchase";
+}
 
-InAppPurchase::~InAppPurchase() {}
+void InAppPurchase::Trace(cppgc::Visitor* visitor) const {
+  gin::Wrappable<InAppPurchase>::Trace(visitor);
+  visitor->Trace(weak_factory_);
+}
+
+InAppPurchase::InAppPurchase() = default;
+
+InAppPurchase::~InAppPurchase() = default;
 
 v8::Local<v8::Promise> InAppPurchase::PurchaseProduct(
     const std::string& product_id,
@@ -117,10 +195,19 @@ v8::Local<v8::Promise> InAppPurchase::PurchaseProduct(
   v8::Local<v8::Promise> handle = promise.GetHandle();
 
   int quantity = 1;
-  args->GetNext(&quantity);
+  std::string username;
+  gin_helper::Dictionary opts;
+  v8::Local<v8::Value> opts_value;
+  if (args->GetNext(&opts_value) && opts_value->IsObject() &&
+      gin::ConvertFromV8(isolate, opts_value, &opts)) {
+    opts.Get("quantity", &quantity);
+    opts.Get("username", &username);
+  } else if (!opts_value.IsEmpty()) {
+    gin::ConvertFromV8(isolate, opts_value, &quantity);
+  }
 
   in_app_purchase::PurchaseProduct(
-      product_id, quantity,
+      product_id, quantity, username,
       base::BindOnce(gin_helper::Promise<bool>::ResolvePromise,
                      std::move(promise)));
 
@@ -149,25 +236,46 @@ void InAppPurchase::OnTransactionsUpdated(
 }
 #endif
 
-}  // namespace api
-
-}  // namespace electron
+}  // namespace electron::api
 
 namespace {
 
 using electron::api::InAppPurchase;
 
+#if !BUILDFLAG(IS_MAC)
+void PurchaseProduct(gin_helper::ErrorThrower thrower) {
+  thrower.ThrowError("The inAppPurchase module can only be used on macOS");
+}
+
+bool CanMakePayments() {
+  return false;
+}
+
+std::string GetReceiptURL() {
+  return "";
+}
+#endif
+
 void Initialize(v8::Local<v8::Object> exports,
                 v8::Local<v8::Value> unused,
                 v8::Local<v8::Context> context,
                 void* priv) {
-#if defined(OS_MAC)
-  v8::Isolate* isolate = context->GetIsolate();
-  gin_helper::Dictionary dict(isolate, exports);
+  v8::Isolate* const isolate = electron::JavascriptEnvironment::GetIsolate();
+  gin_helper::Dictionary dict{isolate, exports};
+#if BUILDFLAG(IS_MAC)
   dict.Set("inAppPurchase", InAppPurchase::Create(isolate));
+#else
+  auto in_app_purchase = gin_helper::Dictionary::CreateEmpty(isolate);
+  in_app_purchase.GetHandle()
+      ->SetPrototype(context, electron::GetEventEmitterPrototype(isolate))
+      .Check();
+  in_app_purchase.SetMethod<&PurchaseProduct>("purchaseProduct");
+  in_app_purchase.SetMethod<&CanMakePayments>("canMakePayments");
+  in_app_purchase.SetMethod<&GetReceiptURL>("getReceiptURL");
+  dict.Set("inAppPurchase", in_app_purchase);
 #endif
 }
 
 }  // namespace
 
-NODE_LINKED_MODULE_CONTEXT_AWARE(electron_browser_in_app_purchase, Initialize)
+NODE_LINKED_BINDING_CONTEXT_AWARE(electron_browser_in_app_purchase, Initialize)

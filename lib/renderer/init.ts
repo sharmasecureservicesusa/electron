@@ -1,7 +1,22 @@
-import * as path from 'path';
 import { IPC_MESSAGES } from '@electron/internal/common/ipc-messages';
+import type * as ipcRendererInternalModule from '@electron/internal/renderer/ipc-renderer-internal';
 
-const Module = require('module');
+import * as path from 'path';
+import { pathToFileURL } from 'url';
+
+const Module = require('module') as NodeJS.ModuleInternal;
+
+// We do not want to allow use of the VM module in the renderer process as
+// it conflicts with Blink's V8::Context internal logic.
+const originalModuleLoad = Module._load;
+Module._load = function (request: string) {
+  if (request === 'vm') {
+    console.warn(
+      "The vm module of Node.js is unsupported in Electron's renderer process due to incompatibilities with the Blink rendering engine. Crashes are likely and avoiding the module is highly recommended. This module may be removed in a future release."
+    );
+  }
+  return originalModuleLoad.apply(this, arguments as any);
+};
 
 // Make sure globals like "process" and "global" are always available in preload
 // scripts even after they are deleted in "loaded" script.
@@ -14,96 +29,44 @@ const Module = require('module');
 // "Module.wrapper" we can force Node to use the old code path to wrap module
 // code with JavaScript.
 //
-// Note 3: We provide the equivalent extra variables internally through the
-// webpack ProvidePlugin in webpack.config.base.js.  If you add any extra
-// variables to this wrapper please ensure to update that plugin as well.
+// Note 3: We provide the equivalent extra variables internally by injecting
+// lib/common/node-globals.ts (see `inject` in build/bundle/bundle.mjs). If you
+// add any extra variables to this wrapper please ensure to update that as well.
 Module.wrapper = [
   '(function (exports, require, module, __filename, __dirname, process, global, Buffer) { ' +
-  // By running the code in a new closure, it would be possible for the module
-  // code to override "process" and "Buffer" with local variables.
-  'return function (exports, require, module, __filename, __dirname) { ',
+    // By running the code in a new closure, it would be possible for the module
+    // code to override "process" and "Buffer" with local variables.
+    'return function (exports, require, module, __filename, __dirname) { ',
   '\n}.call(this, exports, require, module, __filename, __dirname); });'
 ];
-
-// We modified the original process.argv to let node.js load the
-// init.js, we need to restore it here.
-process.argv.splice(1, 1);
-
-// Clear search paths.
-
-require('../common/reset-search-paths');
 
 // Import common settings.
 require('@electron/internal/common/init');
 
-// The global variable will be used by ipc for event dispatching
-const v8Util = process._linkedBinding('electron_common_v8_util');
+const { ipcRendererInternal } =
+  require('@electron/internal/renderer/ipc-renderer-internal') as typeof ipcRendererInternalModule;
 
-const { ipcRendererInternal } = require('@electron/internal/renderer/ipc-renderer-internal');
-const ipcRenderer = require('@electron/internal/renderer/api/ipc-renderer').default;
-
-v8Util.setHiddenValue(global, 'ipcNative', {
-  onMessage (internal: boolean, channel: string, ports: any[], args: any[], senderId: number) {
-    const sender = internal ? ipcRendererInternal : ipcRenderer;
-    sender.emit(channel, { sender, senderId, ports }, ...args);
-  }
-});
-
-// Use electron module after everything is ready.
-const { webFrameInit } = require('@electron/internal/renderer/web-frame-init');
-webFrameInit();
+process.getProcessMemoryInfo = () => {
+  return ipcRendererInternal.invoke<Electron.ProcessMemoryInfo>(IPC_MESSAGES.BROWSER_GET_PROCESS_MEMORY_INFO);
+};
 
 // Process command line arguments.
 const { hasSwitch, getSwitchValue } = process._linkedBinding('electron_common_command_line');
-const { getWebPreference } = process._linkedBinding('electron_renderer_web_frame');
+const v8Util = process._linkedBinding('electron_common_v8_util');
+const { mainFrame } = process._linkedBinding('electron_renderer_web_frame');
 
-const contextIsolation = getWebPreference(window, 'contextIsolation');
-const nodeIntegration = getWebPreference(window, 'nodeIntegration');
-const webviewTag = getWebPreference(window, 'webviewTag');
-const isHiddenPage = getWebPreference(window, 'hiddenPage');
-const usesNativeWindowOpen = getWebPreference(window, 'nativeWindowOpen');
-const rendererProcessReuseEnabled = getWebPreference(window, 'disableElectronSiteInstanceOverrides');
-const preloadScript = getWebPreference(window, 'preload');
-const preloadScripts = getWebPreference(window, 'preloadScripts');
-const guestInstanceId = getWebPreference(window, 'guestInstanceId') || null;
-const openerId = getWebPreference(window, 'openerId') || null;
+const nodeIntegration = mainFrame.getWebPreference('nodeIntegration');
 const appPath = hasSwitch('app-path') ? getSwitchValue('app-path') : null;
 
-// The webContents preload script is loaded after the session preload scripts.
-if (preloadScript) {
-  preloadScripts.push(preloadScript);
-}
-
-switch (window.location.protocol) {
-  case 'devtools:': {
-    // Override some inspector APIs.
-    require('@electron/internal/renderer/inspector');
-    break;
-  }
-  case 'chrome-extension:': {
-    break;
-  }
-  case 'chrome:': {
-    break;
-  }
-  default: {
-    // Override default web functions.
-    const { windowSetup } = require('@electron/internal/renderer/window-setup');
-    windowSetup(guestInstanceId, openerId, isHiddenPage, usesNativeWindowOpen, rendererProcessReuseEnabled);
-  }
-}
-
-// Load webview tag implementation.
-if (process.isMainFrame) {
-  const { webViewInit } = require('@electron/internal/renderer/web-view/web-view-init');
-  webViewInit(contextIsolation, webviewTag, guestInstanceId);
-}
+// Common renderer initialization
+require('@electron/internal/renderer/common-init');
 
 if (nodeIntegration) {
   // Export node bindings to global.
-  const { makeRequireFunction } = __non_webpack_require__('internal/modules/cjs/helpers') // eslint-disable-line
-  global.module = new Module('electron/js2c/renderer_init');
-  global.require = makeRequireFunction(global.module);
+  const { makeRequireFunction } =
+    require('internal/modules/helpers') as typeof import('@node/lib/internal/modules/helpers');
+  global.module = new Module('internal/electron/js2c/renderer_init');
+  global.require = makeRequireFunction(global.module) as NodeRequire;
 
   // Set the __filename to the path of html file if it is file: protocol.
   if (window.location.protocol === 'file:') {
@@ -144,42 +107,74 @@ if (nodeIntegration) {
       // We do not want to add `uncaughtException` to our definitions
       // because we don't want anyone else (anywhere) to throw that kind
       // of error.
-      global.process.emit('uncaughtException' as any, error as any);
+      global.process.emit('uncaughtException', error as any);
       return true;
     } else {
       return false;
     }
   };
+}
+
+// In a non context-isolated renderer without Node integration, the Node
+// globals (process, Buffer, ...) must be removed from the renderer's main
+// world before the page's own scripts run, but only after the preload
+// scripts have had a chance to use them. The 'loaded' event fires on the
+// next tick after init returns, which is before any async ESM preload
+// finishes executing, leaving its code with no `process` (#46142). So we
+// instead schedule the deletion explicitly once preloads are loaded.
+const shouldDeleteRendererNodeGlobals = !nodeIntegration && !process.contextIsolated;
+
+const { appCodeLoaded } = process;
+delete process.appCodeLoaded;
+
+const onPreloadsLoaded = () => {
+  if (shouldDeleteRendererNodeGlobals) {
+    delete (global as any).process;
+    delete (global as any).Buffer;
+    delete (global as any).setImmediate;
+    delete (global as any).clearImmediate;
+    delete (global as any).global;
+    delete (global as any).root;
+    delete (global as any).GLOBAL;
+  }
+  appCodeLoaded!();
+};
+
+// Pushed by the browser ahead of this navigation; see
+// ElectronRendererClient::DidCreateScriptContext.
+const preloadPaths: string[] = v8Util.getHiddenValue(process, 'preloadPaths') ?? [];
+const cjsPreloads = preloadPaths.filter((p) => path.extname(p) !== '.mjs');
+const esmPreloads = preloadPaths.filter((p) => path.extname(p) === '.mjs');
+if (cjsPreloads.length) {
+  // Load the preload scripts.
+  for (const preloadScript of cjsPreloads) {
+    try {
+      Module._load(preloadScript);
+    } catch (error) {
+      console.error(`Unable to load preload script: ${preloadScript}`);
+      console.error(error);
+
+      ipcRendererInternal.send(IPC_MESSAGES.BROWSER_PRELOAD_ERROR, preloadScript, error);
+    }
+  }
+}
+if (esmPreloads.length) {
+  const { runEntryPointWithESMLoader } =
+    require('internal/modules/run_main') as typeof import('@node/lib/internal/modules/run_main');
+
+  runEntryPointWithESMLoader(async (cascadedLoader: any) => {
+    // Load the preload scripts.
+    for (const preloadScript of esmPreloads) {
+      await cascadedLoader
+        .import(pathToFileURL(preloadScript).toString(), undefined, Object.create(null))
+        .catch((err: Error) => {
+          console.error(`Unable to load preload script: ${preloadScript}`);
+          console.error(err);
+
+          ipcRendererInternal.send(IPC_MESSAGES.BROWSER_PRELOAD_ERROR, preloadScript, err);
+        });
+    }
+  }).finally(onPreloadsLoaded);
 } else {
-  // Delete Node's symbols after the Environment has been loaded in a
-  // non context-isolated environment
-  if (!contextIsolation) {
-    process.once('loaded', function () {
-      delete (global as any).process;
-      delete (global as any).Buffer;
-      delete (global as any).setImmediate;
-      delete (global as any).clearImmediate;
-      delete (global as any).global;
-      delete (global as any).root;
-      delete (global as any).GLOBAL;
-    });
-  }
-}
-
-// Load the preload scripts.
-for (const preloadScript of preloadScripts) {
-  try {
-    Module._load(preloadScript);
-  } catch (error) {
-    console.error(`Unable to load preload script: ${preloadScript}`);
-    console.error(error);
-
-    ipcRendererInternal.send(IPC_MESSAGES.BROWSER_PRELOAD_ERROR, preloadScript, error);
-  }
-}
-
-// Warn about security issues
-if (process.isMainFrame) {
-  const { securityWarnings } = require('@electron/internal/renderer/security-warnings');
-  securityWarnings(nodeIntegration);
+  onPreloadsLoaded();
 }

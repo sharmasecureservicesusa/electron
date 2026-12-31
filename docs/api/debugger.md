@@ -1,14 +1,23 @@
 ## Class: Debugger
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/4182
+```
+-->
+
 > An alternate transport for Chrome's remote debugging protocol.
 
-Process: [Main](../glossary.md#main-process)
+Process: [Main](../glossary.md#main-process)<br />
+_This class is not exported from the `'electron'` module. It is only available as a return value of other methods in the Electron API._
 
 Chrome Developer Tools has a [special binding][rdp] available at JavaScript
 runtime that allows interacting with pages and instrumenting them.
 
-```javascript
+```js
 const { BrowserWindow } = require('electron')
+
 const win = new BrowserWindow()
 
 try {
@@ -36,52 +45,97 @@ win.webContents.debugger.sendCommand('Network.enable')
 
 #### Event: 'detach'
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/4182
+```
+-->
+
 Returns:
 
 * `event` Event
-* `reason` String - Reason for detaching debugger.
+* `reason` string - Reason for detaching debugger.
 
 Emitted when the debugging session is terminated. This happens either when
-`webContents` is closed or devtools is invoked for the attached `webContents`.
+`webContents` is closed or DevTools is invoked for the attached `webContents`.
 
 #### Event: 'message'
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/4182
+```
+-->
+
 Returns:
 
 * `event` Event
-* `method` String - Method name.
+* `method` string - Method name.
 * `params` any - Event parameters defined by the 'parameters'
    attribute in the remote debugging protocol.
-* `sessionId` String - Unique identifier of attached debugging session,
+* `sessionId` string - Unique identifier of attached debugging session,
    will match the value sent from `debugger.sendCommand`.
 
 Emitted whenever the debugging target issues an instrumentation event.
 
 [rdp]: https://chromedevtools.github.io/devtools-protocol/
-[`webContents.findInPage`]: web-contents.md#contentsfindinpagetext-options
 
 ### Instance Methods
 
 #### `debugger.attach([protocolVersion])`
 
-* `protocolVersion` String (optional) - Requested debugging protocol version.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/4182
+```
+-->
+
+* `protocolVersion` string (optional) - Requested debugging protocol version.
 
 Attaches the debugger to the `webContents`.
 
 #### `debugger.isAttached()`
 
-Returns `Boolean` - Whether a debugger is attached to the `webContents`.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/4182
+```
+-->
+
+Returns `boolean` - Whether a debugger is attached to the `webContents`.
 
 #### `debugger.detach()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/4182
+```
+-->
 
 Detaches the debugger from the `webContents`.
 
 #### `debugger.sendCommand(method[, commandParams, sessionId])`
 
-* `method` String - Method name, should be one of the methods defined by the
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/4182
+changes:
+  - pr-url: https://github.com/electron/electron/pull/16861
+    description: "This method now returns a Promise instead of using a callback function."
+    breaking-changes-header: api-changed-callback-based-versions-of-promisified-apis
+```
+-->
+
+* `method` string - Method name, should be one of the methods defined by the
    [remote debugging protocol][rdp].
 * `commandParams` any (optional) - JSON object with request parameters.
-* `sessionId` String (optional) - send command to the target with associated
+* `sessionId` string (optional) - send command to the target with associated
    debugging session id. The initial value can be obtained by sending
    [Target.attachToTarget][attachToTarget] message.
 
@@ -92,3 +146,12 @@ the 'returns' attribute of the command description in the remote debugging proto
 or is rejected indicating the failure of the command.
 
 Send given command to the debugging target.
+
+> [!NOTE]
+> <!-- markdownlint-disable-next-line MD032 -->
+> * If `sendCommand` is called before the target has navigated (e.g.
+>   immediately after `attach()`), the returned promise may not resolve
+>   until navigation occurs.
+> * If the command's response has no `result` data, as defined by that
+>   command's entry in the remote debugging protocol, the promise
+>   resolves with an empty object (`{}`), not `null` or `undefined`.

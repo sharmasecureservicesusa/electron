@@ -2,12 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE.chromium file.
 
-#ifndef SHELL_COMMON_GIN_HELPER_WRAPPABLE_H_
-#define SHELL_COMMON_GIN_HELPER_WRAPPABLE_H_
+#ifndef ELECTRON_SHELL_COMMON_GIN_HELPER_WRAPPABLE_H_
+#define ELECTRON_SHELL_COMMON_GIN_HELPER_WRAPPABLE_H_
 
-#include "base/bind.h"
-#include "gin/per_isolate_data.h"
+#include "base/functional/bind.h"
 #include "shell/common/gin_helper/constructor.h"
+#include "shell/common/gin_helper/function_template_cache.h"
+#include "shell/common/gin_helper/wrappable_base.h"
 
 namespace gin_helper {
 
@@ -24,24 +25,23 @@ class Wrappable : public WrappableBase {
 
   template <typename Sig>
   static void SetConstructor(v8::Isolate* isolate,
-                             const base::Callback<Sig>& constructor) {
+                             const base::RepeatingCallback<Sig>& constructor) {
     v8::Local<v8::FunctionTemplate> templ = gin_helper::CreateFunctionTemplate(
-        isolate, base::Bind(&internal::InvokeNew<Sig>, constructor));
+        isolate, base::BindRepeating(&internal::InvokeNew<Sig>, constructor));
     templ->InstanceTemplate()->SetInternalFieldCount(1);
     T::BuildPrototype(isolate, templ);
-    gin::PerIsolateData::From(isolate)->SetFunctionTemplate(&kWrapperInfo,
-                                                            templ);
+    SetCachedFunctionTemplate(isolate, &kTemplateKey, templ);
   }
 
   static v8::Local<v8::FunctionTemplate> GetConstructor(v8::Isolate* isolate) {
     // Fill the object template.
-    auto* data = gin::PerIsolateData::From(isolate);
-    auto templ = data->GetFunctionTemplate(&kWrapperInfo);
+    v8::Local<v8::FunctionTemplate> templ =
+        GetCachedFunctionTemplate(isolate, &kTemplateKey);
     if (templ.IsEmpty()) {
       templ = v8::FunctionTemplate::New(isolate);
       templ->InstanceTemplate()->SetInternalFieldCount(1);
       T::BuildPrototype(isolate, templ);
-      data->SetFunctionTemplate(&kWrapperInfo, templ);
+      SetCachedFunctionTemplate(isolate, &kTemplateKey, templ);
     }
     return templ;
   }
@@ -66,14 +66,8 @@ class Wrappable : public WrappableBase {
   }
 
  private:
-  static gin::WrapperInfo kWrapperInfo;
-
-  DISALLOW_COPY_AND_ASSIGN(Wrappable);
+  static inline const char kTemplateKey = 0;
 };
-
-// static
-template <typename T>
-gin::WrapperInfo Wrappable<T>::kWrapperInfo = {gin::kEmbedderNativeGin};
 
 }  // namespace gin_helper
 
@@ -100,4 +94,4 @@ struct Converter<
 
 }  // namespace gin
 
-#endif  // SHELL_COMMON_GIN_HELPER_WRAPPABLE_H_
+#endif  // ELECTRON_SHELL_COMMON_GIN_HELPER_WRAPPABLE_H_

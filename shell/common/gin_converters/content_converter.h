@@ -2,52 +2,70 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_COMMON_GIN_CONVERTERS_CONTENT_CONVERTER_H_
-#define SHELL_COMMON_GIN_CONVERTERS_CONTENT_CONVERTER_H_
+#ifndef ELECTRON_SHELL_COMMON_GIN_CONVERTERS_CONTENT_CONVERTER_H_
+#define ELECTRON_SHELL_COMMON_GIN_CONVERTERS_CONTENT_CONVERTER_H_
 
-#include <utility>
-
-#include "content/public/browser/permission_type.h"
-#include "content/public/common/menu_item.h"
+#include "base/memory/raw_ptr.h"
+#include "content/public/browser/context_menu_params.h"
 #include "content/public/common/referrer.h"
 #include "content/public/common/stop_find_action.h"
 #include "gin/converter.h"
-#include "third_party/blink/public/mojom/permissions/permission_status.mojom.h"
+#include "shell/common/electron_permission_type.h"
+#include "third_party/blink/public/common/permissions/permission_utils.h"
+#include "ui/base/mojom/menu_source_type.mojom-forward.h"
 
 namespace content {
 struct ContextMenuParams;
-struct NativeWebKeyboardEvent;
+struct PermissionResult;
+class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
-using ContextMenuParamsWithWebContents =
-    std::pair<content::ContextMenuParams, content::WebContents*>;
+namespace input {
+struct NativeWebKeyboardEvent;
+}
+
+struct ContextMenuParamsWithRenderFrameHost {
+  content::ContextMenuParams params;
+  raw_ptr<content::RenderFrameHost> render_frame_host;
+  bool is_paste_enabled;
+};
 
 namespace gin {
 
 template <>
-struct Converter<content::MenuItem::Type> {
-  static v8::Local<v8::Value> ToV8(v8::Isolate* isolate,
-                                   const content::MenuItem::Type& val);
+struct Converter<ContextMenuParamsWithRenderFrameHost> {
+  static v8::Local<v8::Value> ToV8(
+      v8::Isolate* isolate,
+      const ContextMenuParamsWithRenderFrameHost& val);
 };
 
 template <>
-struct Converter<ContextMenuParamsWithWebContents> {
+struct Converter<ui::mojom::MenuSourceType> {
   static v8::Local<v8::Value> ToV8(v8::Isolate* isolate,
-                                   const ContextMenuParamsWithWebContents& val);
-};
-
-template <>
-struct Converter<blink::mojom::PermissionStatus> {
+                                   const ui::mojom::MenuSourceType& val);
   static bool FromV8(v8::Isolate* isolate,
                      v8::Local<v8::Value> val,
-                     blink::mojom::PermissionStatus* out);
+                     ui::mojom::MenuSourceType* out);
 };
 
 template <>
-struct Converter<content::PermissionType> {
+struct Converter<content::PermissionResult> {
+  static bool FromV8(v8::Isolate* isolate,
+                     v8::Local<v8::Value> val,
+                     content::PermissionResult* out);
+};
+
+template <>
+struct Converter<blink::PermissionType> {
   static v8::Local<v8::Value> ToV8(v8::Isolate* isolate,
-                                   const content::PermissionType& val);
+                                   const blink::PermissionType& val);
+};
+
+template <>
+struct Converter<electron::PermissionType> {
+  static v8::Local<v8::Value> ToV8(v8::Isolate* isolate,
+                                   const electron::PermissionType& val);
 };
 
 template <>
@@ -76,14 +94,14 @@ struct Converter<content::Referrer> {
 };
 
 template <>
-struct Converter<content::NativeWebKeyboardEvent> {
+struct Converter<input::NativeWebKeyboardEvent> {
   static bool FromV8(v8::Isolate* isolate,
                      v8::Local<v8::Value> val,
-                     content::NativeWebKeyboardEvent* out);
+                     input::NativeWebKeyboardEvent* out);
   static v8::Local<v8::Value> ToV8(v8::Isolate* isolate,
-                                   const content::NativeWebKeyboardEvent& in);
+                                   const input::NativeWebKeyboardEvent& in);
 };
 
 }  // namespace gin
 
-#endif  // SHELL_COMMON_GIN_CONVERTERS_CONTENT_CONVERTER_H_
+#endif  // ELECTRON_SHELL_COMMON_GIN_CONVERTERS_CONTENT_CONVERTER_H_

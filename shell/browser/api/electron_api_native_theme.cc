@@ -6,75 +6,127 @@
 
 #include <string>
 
-#include "base/task/post_task.h"
-#include "content/public/browser/browser_task_traits.h"
+#include "base/no_destructor.h"
 #include "content/public/browser/browser_thread.h"
-#include "gin/handle.h"
+#include "gin/persistent.h"
+#include "shell/browser/javascript_environment.h"
 #include "shell/common/gin_converters/std_converter.h"
 #include "shell/common/gin_helper/dictionary.h"
 #include "shell/common/gin_helper/object_template_builder.h"
+#include "shell/common/gin_helper/wrappable_pointer_tags.h"
 #include "shell/common/node_includes.h"
-#include "ui/gfx/color_utils.h"
 #include "ui/native_theme/native_theme.h"
+#include "v8/include/cppgc/allocation.h"
+#include "v8/include/cppgc/persistent.h"
+#include "v8/include/v8-cppgc.h"
 
-namespace electron {
+namespace electron::api {
 
-namespace api {
+gin::WrapperInfo NativeTheme::kWrapperInfo =
+    electron::MakeWrapperInfo(electron::kElectronNativeTheme);
 
-gin::WrapperInfo NativeTheme::kWrapperInfo = {gin::kEmbedderNativeGin};
-
-NativeTheme::NativeTheme(v8::Isolate* isolate,
-                         ui::NativeTheme* ui_theme,
-                         ui::NativeTheme* web_theme)
-    : ui_theme_(ui_theme), web_theme_(web_theme) {
+NativeTheme::NativeTheme(v8::Isolate* isolate, ui::NativeTheme* ui_theme)
+    : ui_theme_(ui_theme) {
   ui_theme_->AddObserver(this);
+  MicrotasksRunner::AddWrappableObserver(this);
+#if BUILDFLAG(IS_WIN)
+  std::ignore = hkcu_themes_regkey_.Open(HKEY_CURRENT_USER,
+                                         L"Software\\Microsoft\\Windows\\"
+                                         L"CurrentVersion\\Themes\\Personalize",
+                                         KEY_READ);
+#endif
 }
 
-NativeTheme::~NativeTheme() {
+NativeTheme::~NativeTheme() = default;
+
+void NativeTheme::OnBeforeMicrotasksRunnerDispose() {
   ui_theme_->RemoveObserver(this);
+  weak_factory_.Invalidate();
 }
 
 void NativeTheme::OnNativeThemeUpdatedOnUI() {
+#if BUILDFLAG(IS_WIN)
+  if (hkcu_themes_regkey_.Valid()) {
+    DWORD system_uses_light_theme = 1;
+    hkcu_themes_regkey_.ReadValueDW(L"SystemUsesLightTheme",
+                                    &system_uses_light_theme);
+    bool system_dark_mode_enabled = (system_uses_light_theme == 0);
+    should_use_dark_colors_for_system_integrated_ui_ =
+        std::make_optional<bool>(system_dark_mode_enabled);
+  }
+#endif
   Emit("updated");
 }
 
 void NativeTheme::OnNativeThemeUpdated(ui::NativeTheme* theme) {
-  base::PostTask(FROM_HERE, {content::BrowserThread::UI},
-                 base::BindOnce(&NativeTheme::OnNativeThemeUpdatedOnUI,
-                                base::Unretained(this)));
+  v8::Isolate* isolate = JavascriptEnvironment::GetIsolate();
+  content::GetUIThreadTaskRunner({})->PostTask(
+      FROM_HERE,
+      base::BindOnce(&NativeTheme::OnNativeThemeUpdatedOnUI,
+                     gin::WrapPersistent(weak_factory_.GetWeakCell(
+                         isolate->GetCppHeap()->GetAllocationHandle()))));
 }
 
-void NativeTheme::SetThemeSource(ui::NativeTheme::ThemeSource override) {
-  ui_theme_->set_theme_source(override);
-  web_theme_->set_theme_source(override);
-#if defined(OS_MAC)
-  // Update the macOS appearance setting for this new override value
+void NativeTheme::SetThemeSource(ThemeSource override) {
+  theme_source_ = override;
+#if BUILDFLAG(IS_MAC)
+  // Chromium reads the system value from NSApp's appearance, so set that first.
   UpdateMacOSAppearanceForOverrideValue(override);
 #endif
+  switch (override) {
+    case ThemeSource::kForcedDark:
+      ui::NativeTheme::SetPreferredColorSchemeOverride(
+          ui::NativeTheme::PreferredColorScheme::kDark);
+      break;
+    case ThemeSource::kForcedLight:
+      ui::NativeTheme::SetPreferredColorSchemeOverride(
+          ui::NativeTheme::PreferredColorScheme::kLight);
+      break;
+    case ThemeSource::kSystem:
+      ui::NativeTheme::SetPreferredColorSchemeOverride(
+          system_color_scheme_override_);
+      break;
+  }
   // TODO(MarshallOfSound): Update all existing browsers windows to use GTK dark
   // theme
 }
 
-ui::NativeTheme::ThemeSource NativeTheme::GetThemeSource() const {
-  return ui_theme_->theme_source();
+NativeTheme::ThemeSource NativeTheme::GetThemeSource() const {
+  return theme_source_;
 }
 
 bool NativeTheme::ShouldUseDarkColors() {
-  return ui_theme_->ShouldUseDarkColors();
+  return ui_theme_->preferred_color_scheme() ==
+         ui::NativeTheme::PreferredColorScheme::kDark;
 }
 
 bool NativeTheme::ShouldUseHighContrastColors() {
-  return ui_theme_->UsesHighContrastColors();
+  return ui_theme_->preferred_contrast() ==
+         ui::NativeTheme::PreferredContrast::kMore;
 }
 
-#if defined(OS_MAC)
+bool NativeTheme::ShouldUseDarkColorsForSystemIntegratedUI() {
+  return should_use_dark_colors_for_system_integrated_ui_.value_or(
+      ShouldUseDarkColors());
+}
+
+bool NativeTheme::InForcedColorsMode() {
+  return ui_theme_->forced_colors() !=
+         ui::ColorProviderKey::ForcedColors::kNone;
+}
+
+bool NativeTheme::GetPrefersReducedTransparency() {
+  return ui_theme_->prefers_reduced_transparency();
+}
+
+#if BUILDFLAG(IS_MAC)
 const CFStringRef WhiteOnBlack = CFSTR("whiteOnBlack");
 const CFStringRef UniversalAccessDomain = CFSTR("com.apple.universalaccess");
 #endif
 
 // TODO(MarshallOfSound): Implement for Linux
 bool NativeTheme::ShouldUseInvertedColorScheme() {
-#if defined(OS_MAC)
+#if BUILDFLAG(IS_MAC)
   CFPreferencesAppSynchronize(UniversalAccessDomain);
   Boolean keyExistsAndHasValidFormat = false;
   Boolean is_inverted = CFPreferencesGetAppBooleanValue(
@@ -83,17 +135,22 @@ bool NativeTheme::ShouldUseInvertedColorScheme() {
     return false;
   return is_inverted;
 #else
-  return ui_theme_->GetPlatformHighContrastColorScheme() ==
-         ui::NativeTheme::PlatformHighContrastColorScheme::kDark;
+  return ui_theme_->forced_colors() !=
+             ui::ColorProviderKey::ForcedColors::kNone &&
+         ui_theme_->preferred_color_scheme() ==
+             ui::NativeTheme::PreferredColorScheme::kDark;
 #endif
 }
 
 // static
-gin::Handle<NativeTheme> NativeTheme::Create(v8::Isolate* isolate) {
-  ui::NativeTheme* ui_theme = ui::NativeTheme::GetInstanceForNativeUi();
-  ui::NativeTheme* web_theme = ui::NativeTheme::GetInstanceForWeb();
-  return gin::CreateHandle(isolate,
-                           new NativeTheme(isolate, ui_theme, web_theme));
+NativeTheme* NativeTheme::Create(v8::Isolate* isolate) {
+  static base::NoDestructor<cppgc::Persistent<NativeTheme>> instance([isolate] {
+    return cppgc::Persistent<NativeTheme>(
+        cppgc::MakeGarbageCollected<NativeTheme>(
+            isolate->GetCppHeap()->GetAllocationHandle(), isolate,
+            ui::NativeTheme::GetInstanceForNativeUi()));
+  }());
+  return instance->Get();
 }
 
 gin::ObjectTemplateBuilder NativeTheme::GetObjectTemplateBuilder(
@@ -105,17 +162,34 @@ gin::ObjectTemplateBuilder NativeTheme::GetObjectTemplateBuilder(
                    &NativeTheme::SetThemeSource)
       .SetProperty("shouldUseHighContrastColors",
                    &NativeTheme::ShouldUseHighContrastColors)
+      .SetProperty("shouldUseDarkColorsForSystemIntegratedUI",
+                   &NativeTheme::ShouldUseDarkColorsForSystemIntegratedUI)
       .SetProperty("shouldUseInvertedColorScheme",
-                   &NativeTheme::ShouldUseInvertedColorScheme);
+                   &NativeTheme::ShouldUseInvertedColorScheme)
+      .SetProperty("inForcedColorsMode", &NativeTheme::InForcedColorsMode)
+      .SetProperty("prefersReducedTransparency",
+                   &NativeTheme::GetPrefersReducedTransparency)
+#if BUILDFLAG(IS_MAC)
+      .SetProperty("shouldDifferentiateWithoutColor",
+                   &NativeTheme::ShouldDifferentiateWithoutColor)
+#endif
+      ;
 }
 
-const char* NativeTheme::GetTypeName() {
-  return "NativeTheme";
+const gin::WrapperInfo* NativeTheme::wrapper_info() const {
+  return &kWrapperInfo;
 }
 
-}  // namespace api
+const char* NativeTheme::GetHumanReadableName() const {
+  return "Electron / NativeTheme";
+}
 
-}  // namespace electron
+void NativeTheme::Trace(cppgc::Visitor* visitor) const {
+  gin::Wrappable<NativeTheme>::Trace(visitor);
+  visitor->Trace(weak_factory_);
+}
+
+}  // namespace electron::api
 
 namespace {
 
@@ -125,8 +199,8 @@ void Initialize(v8::Local<v8::Object> exports,
                 v8::Local<v8::Value> unused,
                 v8::Local<v8::Context> context,
                 void* priv) {
-  v8::Isolate* isolate = context->GetIsolate();
-  gin::Dictionary dict(isolate, exports);
+  v8::Isolate* const isolate = electron::JavascriptEnvironment::GetIsolate();
+  gin::Dictionary dict{isolate, exports};
   dict.Set("nativeTheme", NativeTheme::Create(isolate));
 }
 
@@ -134,32 +208,32 @@ void Initialize(v8::Local<v8::Object> exports,
 
 namespace gin {
 
-v8::Local<v8::Value> Converter<ui::NativeTheme::ThemeSource>::ToV8(
+v8::Local<v8::Value> Converter<NativeTheme::ThemeSource>::ToV8(
     v8::Isolate* isolate,
-    const ui::NativeTheme::ThemeSource& val) {
+    const NativeTheme::ThemeSource& val) {
   switch (val) {
-    case ui::NativeTheme::ThemeSource::kForcedDark:
+    case NativeTheme::ThemeSource::kForcedDark:
       return ConvertToV8(isolate, "dark");
-    case ui::NativeTheme::ThemeSource::kForcedLight:
+    case NativeTheme::ThemeSource::kForcedLight:
       return ConvertToV8(isolate, "light");
-    case ui::NativeTheme::ThemeSource::kSystem:
+    case NativeTheme::ThemeSource::kSystem:
     default:
       return ConvertToV8(isolate, "system");
   }
 }
 
-bool Converter<ui::NativeTheme::ThemeSource>::FromV8(
+bool Converter<NativeTheme::ThemeSource>::FromV8(
     v8::Isolate* isolate,
     v8::Local<v8::Value> val,
-    ui::NativeTheme::ThemeSource* out) {
+    NativeTheme::ThemeSource* out) {
   std::string theme_source;
   if (ConvertFromV8(isolate, val, &theme_source)) {
     if (theme_source == "dark") {
-      *out = ui::NativeTheme::ThemeSource::kForcedDark;
+      *out = NativeTheme::ThemeSource::kForcedDark;
     } else if (theme_source == "light") {
-      *out = ui::NativeTheme::ThemeSource::kForcedLight;
+      *out = NativeTheme::ThemeSource::kForcedLight;
     } else if (theme_source == "system") {
-      *out = ui::NativeTheme::ThemeSource::kSystem;
+      *out = NativeTheme::ThemeSource::kSystem;
     } else {
       return false;
     }
@@ -170,4 +244,4 @@ bool Converter<ui::NativeTheme::ThemeSource>::FromV8(
 
 }  // namespace gin
 
-NODE_LINKED_MODULE_CONTEXT_AWARE(electron_common_native_theme, Initialize)
+NODE_LINKED_BINDING_CONTEXT_AWARE(electron_browser_native_theme, Initialize)

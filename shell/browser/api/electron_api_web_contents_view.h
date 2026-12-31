@@ -2,63 +2,78 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_ELECTRON_API_WEB_CONTENTS_VIEW_H_
-#define SHELL_BROWSER_API_ELECTRON_API_WEB_CONTENTS_VIEW_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_ELECTRON_API_WEB_CONTENTS_VIEW_H_
+#define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_WEB_CONTENTS_VIEW_H_
 
-#include "content/public/browser/web_contents_observer.h"
+#include <optional>
+
 #include "shell/browser/api/electron_api_view.h"
+#include "shell/common/color_util.h"
+#include "v8/include/cppgc/member.h"
+
+namespace gin {
+class Arguments;
+}  // namespace gin
 
 namespace gin_helper {
 class Dictionary;
-}
+}  // namespace gin_helper
 
 namespace electron {
-
-class InspectableWebContents;
-
-namespace api {
-
-class WebContents;
-
-class WebContentsView : public View, public content::WebContentsObserver {
- public:
-  // Create a new instance of WebContentsView.
-  static gin::Handle<WebContentsView> Create(
-      v8::Isolate* isolate,
-      const gin_helper::Dictionary& web_preferences);
-
-  // Return the cached constructor function.
-  static v8::Local<v8::Function> GetConstructor(v8::Isolate* isolate);
-
-  // gin_helper::Wrappable
-  static void BuildPrototype(v8::Isolate* isolate,
-                             v8::Local<v8::FunctionTemplate> prototype);
-
-  // Public APIs.
-  gin::Handle<WebContents> GetWebContents(v8::Isolate* isolate);
-
- protected:
-  // Takes an existing WebContents.
-  WebContentsView(v8::Isolate* isolate, gin::Handle<WebContents> web_contents);
-  ~WebContentsView() override;
-
-  // content::WebContentsObserver:
-  void WebContentsDestroyed() override;
-
- private:
-  static gin_helper::WrappableBase* New(
-      gin_helper::Arguments* args,
-      const gin_helper::Dictionary& web_preferences);
-
-  // Keep a reference to v8 wrapper.
-  v8::Global<v8::Value> web_contents_;
-  api::WebContents* api_web_contents_;
-
-  DISALLOW_COPY_AND_ASSIGN(WebContentsView);
-};
-
-}  // namespace api
-
+class NativeWindow;
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_API_ELECTRON_API_WEB_CONTENTS_VIEW_H_
+namespace electron::api {
+
+class WebContents;
+class WebContentsViewHost;
+
+class WebContentsView final : public View {
+ public:
+  static WebContentsView* New(gin::Arguments* args);
+
+  // Creates a WebContentsView through its JavaScript constructor.
+  static WebContentsView* Create(v8::Isolate* isolate,
+                                 const gin_helper::Dictionary& web_preferences);
+
+  // gin::Wrappable
+  static const gin::WrapperInfo kWrapperInfo;
+  const gin::WrapperInfo* wrapper_info() const override;
+  const char* GetHumanReadableName() const override;
+  void Trace(cppgc::Visitor* visitor) const override;
+
+  // gin_helper::Constructible
+  using ConstructibleParent = View;
+  static void FillObjectTemplate(v8::Isolate* isolate,
+                                 v8::Local<v8::ObjectTemplate> templ);
+  static const char* GetClassName() { return "WebContentsView"; }
+
+  // Make public for cppgc::MakeGarbageCollected.
+  explicit WebContentsView(WebContents* web_contents);
+  ~WebContentsView() override;
+
+  // Public APIs.
+  WebContents* GetWebContents();
+  void SetBackgroundColor(std::optional<WrappedSkColor> color);
+  void SetBorderRadius(int radius);
+
+  // Lets |window| hit test this view's draggable regions until the view is
+  // removed from it or its native peer is released.
+  void RegisterDraggableRegionProvider(NativeWindow* window);
+
+ private:
+  friend class WebContentsViewHost;
+
+  // View:
+  bool IsUsable() const override;
+
+  WebContentsViewHost* web_contents_view_host() const;
+  WebContents* GetLiveWebContents() const;
+  void OnWebContentsDestroyed();
+
+  cppgc::Member<WebContents> api_web_contents_;
+};
+
+}  // namespace electron::api
+
+#endif  // ELECTRON_SHELL_BROWSER_API_ELECTRON_API_WEB_CONTENTS_VIEW_H_

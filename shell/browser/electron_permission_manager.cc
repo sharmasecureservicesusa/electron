@@ -8,25 +8,36 @@
 #include <utility>
 #include <vector>
 
+#include "base/command_line.h"
+#include "base/containers/to_vector.h"
+#include "base/values.h"
+#include "content/browser/permissions/permission_util.h"  // nogncheck
 #include "content/public/browser/child_process_security_policy.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/permission_controller.h"
-#include "content/public/browser/permission_type.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/web_contents.h"
-#include "shell/browser/electron_browser_client.h"
+#include "gin/data_object_builder.h"
+#include "shell/browser/api/electron_api_web_contents.h"
+#include "shell/browser/electron_browser_context.h"
 #include "shell/browser/electron_browser_main_parts.h"
 #include "shell/browser/web_contents_preferences.h"
+#include "shell/common/gin_converters/content_converter.h"
+#include "shell/common/gin_converters/frame_converter.h"
+#include "shell/common/gin_converters/usb_protected_classes_converter.h"
+#include "shell/common/gin_converters/value_converter.h"
+#include "shell/common/gin_helper/dictionary.h"
+#include "third_party/blink/public/common/permissions/permission_utils.h"
 
 namespace electron {
 
 namespace {
 
-bool WebContentsDestroyed(int process_id) {
+bool WebContentsDestroyed(content::RenderFrameHost* rfh) {
   content::WebContents* web_contents =
-      static_cast<ElectronBrowserClient*>(ElectronBrowserClient::Get())
-          ->GetWebContentsFromProcessID(process_id);
+      content::WebContents::FromRenderFrameHost(rfh);
   if (!web_contents)
     return true;
   return web_contents->IsBeingDestroyed();
@@ -34,7 +45,7 @@ bool WebContentsDestroyed(int process_id) {
 
 void PermissionRequestResponseCallbackWrapper(
     ElectronPermissionManager::StatusCallback callback,
-    const std::vector<blink::mojom::PermissionStatus>& vector) {
+    const std::vector<content::PermissionResult>& vector) {
   std::move(callback).Run(vector[0]);
 }
 
@@ -43,37 +54,47 @@ void PermissionRequestResponseCallbackWrapper(
 class ElectronPermissionManager::PendingRequest {
  public:
   PendingRequest(content::RenderFrameHost* render_frame_host,
-                 const std::vector<content::PermissionType>& permissions,
+                 std::vector<PermissionType> permissions,
                  StatusesCallback callback)
-      : render_process_id_(render_frame_host->GetProcess()->GetID()),
+      : render_frame_host_id_(render_frame_host->GetGlobalId()),
         callback_(std::move(callback)),
-        permissions_(permissions),
-        results_(permissions.size(), blink::mojom::PermissionStatus::DENIED),
-        remaining_results_(permissions.size()) {}
+        permissions_(std::move(permissions)),
+        results_(permissions_.size(),
+                 content::PermissionResult(
+                     blink::mojom::PermissionStatus::DENIED,
+                     content::PermissionStatusSource::UNSPECIFIED)),
+        remaining_results_(permissions_.size()) {}
 
   void SetPermissionStatus(int permission_id,
                            blink::mojom::PermissionStatus status) {
     DCHECK(!IsComplete());
 
     if (status == blink::mojom::PermissionStatus::GRANTED) {
-      const auto permission = permissions_[permission_id];
-      if (permission == content::PermissionType::MIDI_SYSEX) {
+      const auto& permission = permissions_[permission_id];
+      if (permission == PermissionType{blink::PermissionType::MIDI_SYSEX}) {
+        // TODO: remove `GetUnsafeValue()` once `GrantSendMidiSysExMessage`
+        // accepts `ChildProcessId`
         content::ChildProcessSecurityPolicy::GetInstance()
-            ->GrantSendMidiSysExMessage(render_process_id_);
-      } else if (permission == content::PermissionType::GEOLOCATION) {
+            ->GrantSendMidiSysExMessage(
+                render_frame_host_id_.child_id.GetUnsafeValue());
+      } else if (permission ==
+                 PermissionType{blink::PermissionType::GEOLOCATION}) {
         ElectronBrowserMainParts::Get()
             ->GetGeolocationControl()
             ->UserDidOptIntoLocationServices();
       }
     }
 
-    results_[permission_id] = status;
+    results_[permission_id] = content::PermissionResult(
+        status, content::PermissionStatusSource::UNSPECIFIED);
     --remaining_results_;
   }
 
-  int render_process_id() const { return render_process_id_; }
+  content::RenderFrameHost* GetRenderFrameHost() {
+    return content::RenderFrameHost::FromID(render_frame_host_id_);
+  }
 
-  bool IsComplete() const { return remaining_results_ == 0; }
+  [[nodiscard]] bool IsComplete() const { return remaining_results_ == 0; }
 
   void RunCallback() {
     if (!callback_.is_null()) {
@@ -82,10 +103,10 @@ class ElectronPermissionManager::PendingRequest {
   }
 
  private:
-  int render_process_id_;
+  content::GlobalRenderFrameHostId render_frame_host_id_;
   StatusesCallback callback_;
-  std::vector<content::PermissionType> permissions_;
-  std::vector<blink::mojom::PermissionStatus> results_;
+  std::vector<PermissionType> permissions_;
+  std::vector<content::PermissionResult> results_;
   size_t remaining_results_;
 };
 
@@ -99,7 +120,7 @@ void ElectronPermissionManager::SetPermissionRequestHandler(
     for (PendingRequestsMap::iterator iter(&pending_requests_); !iter.IsAtEnd();
          iter.Advance()) {
       auto* request = iter.GetCurrentValue();
-      if (!WebContentsDestroyed(request->render_process_id()))
+      if (!WebContentsDestroyed(request->GetRenderFrameHost()))
         request->RunCallback();
     }
     pending_requests_.Clear();
@@ -112,103 +133,146 @@ void ElectronPermissionManager::SetPermissionCheckHandler(
   check_handler_ = handler;
 }
 
-int ElectronPermissionManager::RequestPermission(
-    content::PermissionType permission,
-    content::RenderFrameHost* render_frame_host,
-    const GURL& requesting_origin,
-    bool user_gesture,
-    StatusCallback response_callback) {
-  return RequestPermissionWithDetails(permission, render_frame_host,
-                                      requesting_origin, user_gesture, nullptr,
-                                      std::move(response_callback));
+void ElectronPermissionManager::SetDevicePermissionHandler(
+    const DeviceCheckHandler& handler) {
+  device_permission_handler_ = handler;
 }
 
-int ElectronPermissionManager::RequestPermissionWithDetails(
-    content::PermissionType permission,
+void ElectronPermissionManager::SetProtectedUSBHandler(
+    const ProtectedUSBHandler& handler) {
+  protected_usb_handler_ = handler;
+}
+
+void ElectronPermissionManager::SetBluetoothPairingHandler(
+    const BluetoothPairingHandler& handler) {
+  bluetooth_pairing_handler_ = handler;
+}
+
+// static
+bool ElectronPermissionManager::IsGeolocationDisabledViaCommandLine() {
+// Remove platform check once flag is extended to other platforms
+#if BUILDFLAG(IS_MAC)
+  auto* command_line = base::CommandLine::ForCurrentProcess();
+  return command_line->HasSwitch("disable-geolocation");
+#else
+  return false;
+#endif
+}
+
+bool ElectronPermissionManager::HasPermissionCheckHandler() const {
+  return !check_handler_.is_null();
+}
+
+void ElectronPermissionManager::CancelPendingRequests(
+    content::WebContents* web_contents) {
+  std::vector<int> ids_to_remove;
+  for (PendingRequestsMap::iterator iter(&pending_requests_); !iter.IsAtEnd();
+       iter.Advance()) {
+    auto* pending_request = iter.GetCurrentValue();
+    content::RenderFrameHost* rfh = pending_request->GetRenderFrameHost();
+    if (!rfh ||
+        content::WebContents::FromRenderFrameHost(rfh) == web_contents) {
+      ids_to_remove.push_back(iter.GetCurrentKey());
+    }
+  }
+  for (int id : ids_to_remove) {
+    pending_requests_.Remove(id);
+  }
+}
+
+void ElectronPermissionManager::RequestPermissionWithDetails(
+    PermissionType permission,
     content::RenderFrameHost* render_frame_host,
-    const GURL& requesting_origin,
     bool user_gesture,
-    const base::DictionaryValue* details,
+    base::DictValue details,
     StatusCallback response_callback) {
-  return RequestPermissionsWithDetails(
-      std::vector<content::PermissionType>(1, permission), render_frame_host,
-      requesting_origin, user_gesture, details,
+  if (render_frame_host->IsNestedWithinFencedFrame()) {
+    std::move(response_callback)
+        .Run(content::PermissionResult(
+            blink::mojom::PermissionStatus::DENIED,
+            content::PermissionStatusSource::UNSPECIFIED));
+    return;
+  }
+
+  RequestPermissionsWithDetails(
+      render_frame_host, {permission}, std::move(details),
       base::BindOnce(PermissionRequestResponseCallbackWrapper,
                      std::move(response_callback)));
 }
 
-int ElectronPermissionManager::RequestPermissions(
-    const std::vector<content::PermissionType>& permissions,
+void ElectronPermissionManager::RequestPermissionsWithDetails(
     content::RenderFrameHost* render_frame_host,
-    const GURL& requesting_origin,
-    bool user_gesture,
-    StatusesCallback response_callback) {
-  return RequestPermissionsWithDetails(permissions, render_frame_host,
-                                       requesting_origin, user_gesture, nullptr,
-                                       std::move(response_callback));
-}
-
-int ElectronPermissionManager::RequestPermissionsWithDetails(
-    const std::vector<content::PermissionType>& permissions,
-    content::RenderFrameHost* render_frame_host,
-    const GURL& requesting_origin,
-    bool user_gesture,
-    const base::DictionaryValue* details,
+    std::vector<PermissionType> permissions,
+    base::DictValue details,
     StatusesCallback response_callback) {
   if (permissions.empty()) {
     std::move(response_callback).Run({});
-    return content::PermissionController::kNoPendingOperation;
+    return;
   }
 
   if (request_handler_.is_null()) {
-    std::vector<blink::mojom::PermissionStatus> statuses;
-    for (auto permission : permissions) {
-      if (permission == content::PermissionType::MIDI_SYSEX) {
+    std::vector<content::PermissionResult> results;
+    for (const auto& permission_type : permissions) {
+      if (permission_type ==
+          PermissionType{blink::PermissionType::MIDI_SYSEX}) {
         content::ChildProcessSecurityPolicy::GetInstance()
             ->GrantSendMidiSysExMessage(
-                render_frame_host->GetProcess()->GetID());
-      } else if (permission == content::PermissionType::GEOLOCATION) {
-        ElectronBrowserMainParts::Get()
-            ->GetGeolocationControl()
-            ->UserDidOptIntoLocationServices();
+                render_frame_host->GetProcess()->GetDeprecatedID());
+      } else if (permission_type ==
+                 PermissionType{blink::PermissionType::GEOLOCATION}) {
+        if (IsGeolocationDisabledViaCommandLine()) {
+          results.emplace_back(blink::mojom::PermissionStatus::DENIED,
+                               content::PermissionStatusSource::UNSPECIFIED);
+          continue;
+        } else {
+          ElectronBrowserMainParts::Get()
+              ->GetGeolocationControl()
+              ->UserDidOptIntoLocationServices();
+        }
       }
-      statuses.push_back(blink::mojom::PermissionStatus::GRANTED);
+      results.emplace_back(blink::mojom::PermissionStatus::GRANTED,
+                           content::PermissionStatusSource::UNSPECIFIED);
     }
-    std::move(response_callback).Run(statuses);
-    return content::PermissionController::kNoPendingOperation;
+    std::move(response_callback).Run(results);
+    return;
   }
 
   auto* web_contents =
       content::WebContents::FromRenderFrameHost(render_frame_host);
+  auto permissions_copy = permissions;
   int request_id = pending_requests_.Add(std::make_unique<PendingRequest>(
-      render_frame_host, permissions, std::move(response_callback)));
+      render_frame_host, std::move(permissions_copy),
+      std::move(response_callback)));
+
+  // The caller may already have attributed the request (see
+  // WebContentsPermissionHelper::RequestOpenExternalPermission); otherwise it
+  // comes from |render_frame_host|.
+  if (!details.Find("requestingUrl")) {
+    details.Set("requestingUrl",
+                render_frame_host->GetLastCommittedURL().spec());
+  }
+  if (!details.Find("isMainFrame")) {
+    details.Set("isMainFrame", render_frame_host->GetParent() == nullptr);
+  }
+  base::Value dict_value(std::move(details));
 
   for (size_t i = 0; i < permissions.size(); ++i) {
-    auto permission = permissions[i];
     const auto callback =
         base::BindRepeating(&ElectronPermissionManager::OnPermissionResponse,
                             base::Unretained(this), request_id, i);
-    auto mutable_details =
-        details == nullptr ? base::DictionaryValue() : details->Clone();
-    mutable_details.SetStringKey(
-        "requestingUrl", render_frame_host->GetLastCommittedURL().spec());
-    mutable_details.SetBoolKey("isMainFrame",
-                               render_frame_host->GetParent() == nullptr);
-    request_handler_.Run(web_contents, permission, callback, mutable_details);
+    request_handler_.Run(web_contents, permissions[i], callback, dict_value);
   }
-
-  return request_id;
 }
 
 void ElectronPermissionManager::OnPermissionResponse(
     int request_id,
     int permission_id,
-    blink::mojom::PermissionStatus status) {
+    content::PermissionResult result) {
   auto* pending_request = pending_requests_.Lookup(request_id);
   if (!pending_request)
     return;
 
-  pending_request->SetPermissionStatus(permission_id, status);
+  pending_request->SetPermissionStatus(permission_id, result.status);
   if (pending_request->IsComplete()) {
     pending_request->RunCallback();
     pending_requests_.Remove(request_id);
@@ -216,78 +280,200 @@ void ElectronPermissionManager::OnPermissionResponse(
 }
 
 void ElectronPermissionManager::ResetPermission(
-    content::PermissionType permission,
+    blink::PermissionType permission,
     const GURL& requesting_origin,
     const GURL& embedding_origin) {}
 
+void ElectronPermissionManager::RequestPermissionsFromCurrentDocument(
+    content::RenderFrameHost* render_frame_host,
+    const content::PermissionRequestDescription& request_description,
+    base::OnceCallback<void(const std::vector<content::PermissionResult>&)>
+        callback) {
+  if (render_frame_host->IsNestedWithinFencedFrame()) {
+    std::move(callback).Run(std::vector<content::PermissionResult>(
+        request_description.permissions.size(),
+        content::PermissionResult(
+            blink::mojom::PermissionStatus::DENIED,
+            content::PermissionStatusSource::UNSPECIFIED)));
+    return;
+  }
+
+  auto permissions = base::ToVector(
+      request_description.permissions, [](const auto& permission_descriptor) {
+        return PermissionType{
+            blink::PermissionDescriptorToPermissionType(permission_descriptor)};
+      });
+  RequestPermissionsWithDetails(render_frame_host, std::move(permissions), {},
+                                std::move(callback));
+}
+
 blink::mojom::PermissionStatus ElectronPermissionManager::GetPermissionStatus(
-    content::PermissionType permission,
+    const blink::mojom::PermissionDescriptorPtr& permission_descriptor,
     const GURL& requesting_origin,
     const GURL& embedding_origin) {
-  base::DictionaryValue details;
-  details.SetString("embeddingOrigin", embedding_origin.spec());
-  bool granted = CheckPermissionWithDetails(permission, nullptr,
-                                            requesting_origin, &details);
+  const auto permission =
+      blink::PermissionDescriptorToPermissionType(permission_descriptor);
+  base::DictValue details;
+  details.Set("embeddingOrigin", embedding_origin.spec());
+  bool granted = CheckPermissionWithDetails(permission, {}, requesting_origin,
+                                            std::move(details));
   return granted ? blink::mojom::PermissionStatus::GRANTED
                  : blink::mojom::PermissionStatus::DENIED;
 }
 
-int ElectronPermissionManager::SubscribePermissionStatusChange(
-    content::PermissionType permission,
-    content::RenderFrameHost* render_frame_host,
-    const GURL& requesting_origin,
-    base::RepeatingCallback<void(blink::mojom::PermissionStatus)> callback) {
-  return -1;
+content::PermissionResult
+ElectronPermissionManager::GetPermissionResultForOriginWithoutContext(
+    const blink::mojom::PermissionDescriptorPtr& permission_descriptor,
+    const url::Origin& requesting_origin,
+    const url::Origin& embedding_origin) {
+  blink::mojom::PermissionStatus status =
+      GetPermissionStatus(permission_descriptor, requesting_origin.GetURL(),
+                          embedding_origin.GetURL());
+  return content::PermissionResult(status);
 }
 
-void ElectronPermissionManager::UnsubscribePermissionStatusChange(
-    int subscription_id) {}
+void ElectronPermissionManager::CheckBluetoothDevicePair(
+    gin_helper::Dictionary details,
+    PairCallback pair_callback) const {
+  if (bluetooth_pairing_handler_.is_null()) {
+    base::DictValue response;
+    response.Set("confirmed", false);
+    std::move(pair_callback).Run(std::move(response));
+  } else {
+    bluetooth_pairing_handler_.Run(details, std::move(pair_callback));
+  }
+}
 
 bool ElectronPermissionManager::CheckPermissionWithDetails(
-    content::PermissionType permission,
+    PermissionType permission,
     content::RenderFrameHost* render_frame_host,
     const GURL& requesting_origin,
-    const base::DictionaryValue* details) const {
-  if (check_handler_.is_null()) {
+    base::DictValue details) const {
+  if (permission == PermissionType{blink::PermissionType::GEOLOCATION} &&
+      IsGeolocationDisabledViaCommandLine())
+    return false;
+
+  if (check_handler_.is_null())
     return true;
-  }
+
   auto* web_contents =
       render_frame_host
           ? content::WebContents::FromRenderFrameHost(render_frame_host)
           : nullptr;
-  auto mutable_details =
-      details == nullptr ? base::DictionaryValue() : details->Clone();
   if (render_frame_host) {
-    mutable_details.SetStringKey(
-        "requestingUrl", render_frame_host->GetLastCommittedURL().spec());
+    details.Set("requestingUrl",
+                render_frame_host->GetLastCommittedURL().spec());
   }
-  mutable_details.SetBoolKey(
-      "isMainFrame",
-      render_frame_host && render_frame_host->GetParent() == nullptr);
-  switch (permission) {
-    case content::PermissionType::AUDIO_CAPTURE:
-      mutable_details.SetStringKey("mediaType", "audio");
-      break;
-    case content::PermissionType::VIDEO_CAPTURE:
-      mutable_details.SetStringKey("mediaType", "video");
-      break;
-    default:
-      break;
+  details.Set("isMainFrame",
+              render_frame_host && render_frame_host->GetParent() == nullptr);
+  if (const auto* blink_permission =
+          std::get_if<blink::PermissionType>(&permission)) {
+    switch (*blink_permission) {
+      case blink::PermissionType::AUDIO_CAPTURE:
+        details.Set("mediaType", "audio");
+        break;
+      case blink::PermissionType::VIDEO_CAPTURE:
+        details.Set("mediaType", "video");
+        break;
+      default:
+        break;
+    }
   }
   return check_handler_.Run(web_contents, permission, requesting_origin,
-                            mutable_details);
+                            base::Value(std::move(details)));
+}
+
+bool ElectronPermissionManager::CheckDevicePermission(
+    PermissionType permission,
+    const url::Origin& origin,
+    const base::Value& device,
+    ElectronBrowserContext* browser_context) const {
+  if (permission == PermissionType{blink::PermissionType::GEOLOCATION} &&
+      IsGeolocationDisabledViaCommandLine())
+    return false;
+
+  if (device_permission_handler_.is_null())
+    return browser_context->CheckDevicePermission(origin, device, permission);
+
+  v8::Isolate* isolate = JavascriptEnvironment::GetIsolate();
+  v8::HandleScope scope(isolate);
+  v8::Local<v8::Object> details = gin::DataObjectBuilder(isolate)
+                                      .Set("deviceType", permission)
+                                      .Set("origin", origin.Serialize())
+                                      .Set("device", device.Clone())
+                                      .Build();
+  return device_permission_handler_.Run(details);
+}
+
+void ElectronPermissionManager::GrantDevicePermission(
+    PermissionType permission,
+    const url::Origin& origin,
+    const base::Value& device,
+    ElectronBrowserContext* browser_context) const {
+  if (device_permission_handler_.is_null()) {
+    browser_context->GrantDevicePermission(origin, device, permission);
+  }
+}
+
+void ElectronPermissionManager::RevokeDevicePermission(
+    PermissionType permission,
+    const url::Origin& origin,
+    const base::Value& device,
+    ElectronBrowserContext* browser_context) const {
+  browser_context->RevokeDevicePermission(origin, device, permission);
+}
+
+ElectronPermissionManager::USBProtectedClasses
+ElectronPermissionManager::CheckProtectedUSBClasses(
+    const USBProtectedClasses& classes) const {
+  if (protected_usb_handler_.is_null())
+    return classes;
+
+  v8::Isolate* isolate = JavascriptEnvironment::GetIsolate();
+  v8::HandleScope scope(isolate);
+  v8::Local<v8::Object> details =
+      gin::DataObjectBuilder(isolate).Set("protectedClasses", classes).Build();
+  return protected_usb_handler_.Run(details);
 }
 
 blink::mojom::PermissionStatus
-ElectronPermissionManager::GetPermissionStatusForFrame(
-    content::PermissionType permission,
-    content::RenderFrameHost* render_frame_host,
-    const GURL& requesting_origin) {
-  base::DictionaryValue details;
-  bool granted = CheckPermissionWithDetails(permission, render_frame_host,
-                                            requesting_origin, &details);
+ElectronPermissionManager::GetPermissionStatusForCurrentDocument(
+    PermissionType permission,
+    content::RenderFrameHost* render_frame_host) const {
+  if (render_frame_host->IsNestedWithinFencedFrame())
+    return blink::mojom::PermissionStatus::DENIED;
+
+  base::DictValue details;
+  details.Set("embeddingOrigin",
+              content::PermissionUtil::GetLastCommittedOriginAsURL(
+                  render_frame_host->GetMainFrame())
+                  .spec());
+  bool granted = CheckPermissionWithDetails(
+      permission, render_frame_host,
+      render_frame_host->GetLastCommittedOrigin().GetURL(), std::move(details));
   return granted ? blink::mojom::PermissionStatus::GRANTED
                  : blink::mojom::PermissionStatus::DENIED;
+}
+
+content::PermissionResult
+ElectronPermissionManager::GetPermissionResultForCurrentDocument(
+    const blink::mojom::PermissionDescriptorPtr& permission_descriptor,
+    content::RenderFrameHost* render_frame_host,
+    bool should_include_device_status) {
+  const auto permission =
+      blink::PermissionDescriptorToPermissionType(permission_descriptor);
+  return content::PermissionResult(
+      GetPermissionStatusForCurrentDocument(permission, render_frame_host));
+}
+
+content::PermissionResult
+ElectronPermissionManager::GetPermissionResultForWorker(
+    const blink::mojom::PermissionDescriptorPtr& permission_descriptor,
+    content::RenderProcessHost* render_process_host,
+    const GURL& worker_origin) {
+  blink::mojom::PermissionStatus status =
+      GetPermissionStatus(permission_descriptor, worker_origin, worker_origin);
+  return content::PermissionResult(status);
 }
 
 }  // namespace electron

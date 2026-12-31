@@ -2,17 +2,41 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_MAC_IN_APP_PURCHASE_PRODUCT_H_
-#define SHELL_BROWSER_MAC_IN_APP_PURCHASE_PRODUCT_H_
+#ifndef ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_PRODUCT_H_
+#define ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_PRODUCT_H_
 
+#include <optional>
 #include <string>
 #include <vector>
 
-#include "base/callback.h"
+#include "base/functional/callback_forward.h"
 
 namespace in_app_purchase {
 
 // --------------------------- Structures ---------------------------
+
+struct ProductSubscriptionPeriod {
+  int numberOfUnits;
+  std::string unit;
+
+  ProductSubscriptionPeriod(const ProductSubscriptionPeriod&);
+  ProductSubscriptionPeriod();
+  ~ProductSubscriptionPeriod();
+};
+
+struct ProductDiscount {
+  std::string identifier;
+  int type;
+  double price = 0.0;
+  std::string priceLocale;
+  std::string paymentMode;
+  int numberOfPeriods;
+  std::optional<ProductSubscriptionPeriod> subscriptionPeriod;
+
+  ProductDiscount(const ProductDiscount&);
+  ProductDiscount();
+  ~ProductDiscount();
+};
 
 struct Product {
   // Product Identifier
@@ -21,18 +45,20 @@ struct Product {
   // Product Attributes
   std::string localizedDescription;
   std::string localizedTitle;
-  std::string contentVersion;
-  std::vector<uint32_t> contentLengths;
 
   // Pricing Information
   double price = 0.0;
   std::string formattedPrice;
-
-  // Currency Information
   std::string currencyCode;
+  std::optional<ProductDiscount> introductoryPrice;
+  std::vector<ProductDiscount> discounts;
+  std::string subscriptionGroupIdentifier;
+  std::optional<ProductSubscriptionPeriod> subscriptionPeriod;
 
   // Downloadable Content Information
   bool isDownloadable = false;
+  std::string downloadContentVersion;
+  std::vector<uint32_t> downloadContentLengths;
 
   Product(const Product&);
   Product();
@@ -51,4 +77,4 @@ void GetProducts(const std::vector<std::string>& productIDs,
 
 }  // namespace in_app_purchase
 
-#endif  // SHELL_BROWSER_MAC_IN_APP_PURCHASE_PRODUCT_H_
+#endif  // ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_PRODUCT_H_

@@ -1,99 +1,88 @@
 /**
- * Create and minimally track guest windows at the direction of the renderer
- * (via window.open). Here, "guest" roughly means "child" — it's not necessarily
- * emblematic of its process status; both in-process (same-origin
- * nativeWindowOpen) and out-of-process (cross-origin nativeWindowOpen and
- * BrowserWindowProxy) are created here. "Embedder" roughly means "parent."
+ * Create and minimally track guest windows opened by a page (window.open or
+ * a link opened into a new window). Here, "guest" roughly means "child" —
+ * it's not necessarily emblematic of its process status; both in-process
+ * (same-origin) and out-of-process (cross-origin) are created here.
+ * "Embedder" roughly means "parent."
  */
+import { parseFeatures } from '@electron/internal/browser/parse-features-string';
+
 import { BrowserWindow } from 'electron/main';
 import type { BrowserWindowConstructorOptions, Referrer, WebContents, LoadURLOptions } from 'electron/main';
-import { parseFeatures } from '@electron/internal/common/parse-features-string';
-import { IPC_MESSAGES } from '@electron/internal/common/ipc-messages';
 
-type PostData = LoadURLOptions['postData']
+type PostData = LoadURLOptions['postData'];
 export type WindowOpenArgs = {
-  url: string,
-  frameName: string,
-  features: string,
-}
-
-const frameNamesToWindow = new Map<string, BrowserWindow>();
-const registerFrameNameToGuestWindow = (name: string, win: BrowserWindow) => frameNamesToWindow.set(name, win);
-const unregisterFrameName = (name: string) => frameNamesToWindow.delete(name);
-const getGuestWindowByFrameName = (name: string) => frameNamesToWindow.get(name);
+  url: string;
+  frameName: string;
+  features: string;
+};
 
 /**
- * `openGuestWindow` is called for both implementations of window.open
- * (BrowserWindowProxy and nativeWindowOpen) to create and setup event handling
- * for the new window.
- *
- * Until its removal in 12.0.0, the `new-window` event is fired, allowing the
- * user to preventDefault() on the passed event (which ends up calling
- * DestroyWebContents in the nativeWindowOpen code path).
+ * `openGuestWindow` is called to create and setup event handling for the new
+ * window.
  */
-export function openGuestWindow ({ event, embedder, guest, referrer, disposition, postData, overrideBrowserWindowOptions, windowOpenArgs }: {
-  event: { sender: WebContents, defaultPrevented: boolean },
-  embedder: WebContents,
-  guest?: WebContents,
-  referrer: Referrer,
-  disposition: string,
-  postData?: PostData,
-  overrideBrowserWindowOptions?: BrowserWindowConstructorOptions,
-  windowOpenArgs: WindowOpenArgs,
-}): BrowserWindow | undefined {
+export function openGuestWindow({
+  embedder,
+  guest,
+  referrer,
+  disposition,
+  postData,
+  overrideBrowserWindowOptions,
+  windowOpenArgs,
+  outlivesOpener,
+  createWindow
+}: {
+  embedder: WebContents;
+  guest: WebContents;
+  referrer: Referrer;
+  disposition: string;
+  postData?: PostData;
+  overrideBrowserWindowOptions?: BrowserWindowConstructorOptions;
+  windowOpenArgs: WindowOpenArgs;
+  outlivesOpener: boolean;
+  createWindow?: Electron.CreateWindowFunction;
+}): void {
   const { url, frameName, features } = windowOpenArgs;
-  const isNativeWindowOpen = !!guest;
-  const { options: browserWindowOptions, additionalFeatures } = makeBrowserWindowOptions({
-    embedder,
-    features,
-    frameName,
-    overrideOptions: overrideBrowserWindowOptions
-  });
+  const { options: parsedOptions } = parseFeatures(features);
+  const browserWindowOptions = {
+    show: true,
+    width: 800,
+    height: 600,
+    ...parsedOptions,
+    ...overrideBrowserWindowOptions
+  };
 
-  const didCancelEvent = emitDeprecatedNewWindowEvent({
-    event,
-    embedder,
-    guest,
-    browserWindowOptions,
-    windowOpenArgs,
-    additionalFeatures,
-    disposition,
-    referrer
-  });
-  if (didCancelEvent) return;
+  if (createWindow) {
+    const webContents = createWindow({
+      webContents: guest,
+      ...browserWindowOptions
+    });
 
-  // To spec, subsequent window.open calls with the same frame name (`target` in
-  // spec parlance) will reuse the previous window.
-  // https://html.spec.whatwg.org/multipage/window-object.html#apis-for-creating-and-navigating-browsing-contexts-by-name
-  const existingWindow = getGuestWindowByFrameName(frameName);
-  if (existingWindow) {
-    existingWindow.loadURL(url);
-    return existingWindow;
+    if (webContents !== guest) {
+      throw new Error(
+        'Invalid webContents. Created window should be connected to webContents passed with options object.'
+      );
+    }
+
+    handleWindowLifecycleEvents({ embedder, guest, outlivesOpener });
+    return;
   }
 
   const window = new BrowserWindow({
     webContents: guest,
     ...browserWindowOptions
   });
-  if (!isNativeWindowOpen) {
-    // We should only call `loadURL` if the webContents was constructed by us in
-    // the case of BrowserWindowProxy (non-sandboxed, nativeWindowOpen: false),
-    // as navigating to the url when creating the window from an existing
-    // webContents is not necessary (it will navigate there anyway).
-    window.loadURL(url, {
-      httpReferrer: referrer,
-      ...(postData && {
-        postData,
-        extraHeaders: formatPostDataHeaders(postData)
-      })
-    });
-  }
 
-  handleWindowLifecycleEvents({ embedder, frameName, guest: window });
+  handleWindowLifecycleEvents({ embedder, guest, outlivesOpener });
 
-  embedder.emit('did-create-window', window, { url, frameName, options: browserWindowOptions, disposition, additionalFeatures, referrer, postData });
-
-  return window;
+  embedder.emit('did-create-window', window, {
+    url,
+    frameName,
+    options: browserWindowOptions,
+    disposition,
+    referrer,
+    postData
+  });
 }
 
 /**
@@ -102,199 +91,98 @@ export function openGuestWindow ({ event, embedder, guest, referrer, disposition
  * too is the guest destroyed; this is Electron convention and isn't based in
  * browser behavior.
  */
-const handleWindowLifecycleEvents = function ({ embedder, guest, frameName }: {
-  embedder: WebContents,
-  guest: BrowserWindow,
-  frameName: string
+const handleWindowLifecycleEvents = function ({
+  embedder,
+  guest,
+  outlivesOpener
+}: {
+  embedder: WebContents;
+  guest: WebContents;
+  outlivesOpener: boolean;
 }) {
   const closedByEmbedder = function () {
-    guest.removeListener('closed', closedByUser);
+    guest.removeListener('destroyed', closedByUser);
     guest.destroy();
   };
 
-  const cachedGuestId = guest.webContents.id;
   const closedByUser = function () {
-    embedder._sendInternal(`${IPC_MESSAGES.GUEST_WINDOW_MANAGER_WINDOW_CLOSED}_${cachedGuestId}`);
-    embedder.removeListener('current-render-view-deleted' as any, closedByEmbedder);
-  };
-  embedder.once('current-render-view-deleted' as any, closedByEmbedder);
-  guest.once('closed', closedByUser);
-
-  if (frameName) {
-    registerFrameNameToGuestWindow(frameName, guest);
-    guest.once('closed', function () {
-      unregisterFrameName(frameName);
-    });
-  }
-};
-
-/**
- * Deprecated in favor of `webContents.setWindowOpenHandler` and
- * `did-create-window` in 11.0.0. Will be removed in 12.0.0.
- */
-function emitDeprecatedNewWindowEvent ({ event, embedder, guest, windowOpenArgs, browserWindowOptions, additionalFeatures, disposition, referrer, postData }: {
-  event: { sender: WebContents, defaultPrevented: boolean },
-  embedder: WebContents,
-  guest?: WebContents,
-  windowOpenArgs: WindowOpenArgs,
-  browserWindowOptions: BrowserWindowConstructorOptions,
-  additionalFeatures: string[]
-  disposition: string,
-  referrer: Referrer,
-  postData?: PostData,
-}): boolean {
-  const { url, frameName } = windowOpenArgs;
-  const isWebViewWithPopupsDisabled = embedder.getType() === 'webview' && (embedder as any).getLastWebPreferences().disablePopups;
-  const postBody = postData ? {
-    data: postData,
-    headers: formatPostDataHeaders(postData)
-  } : null;
-
-  embedder.emit(
-    'new-window',
-    event,
-    url,
-    frameName,
-    disposition,
-    {
-      ...browserWindowOptions,
-      webContents: guest
-    },
-    additionalFeatures,
-    referrer,
-    postBody
-  );
-
-  const { newGuest } = event as any;
-  if (isWebViewWithPopupsDisabled) return true;
-  if (event.defaultPrevented) {
-    if (newGuest) {
-      if (guest === newGuest.webContents) {
-        // The webContents is not changed, so set defaultPrevented to false to
-        // stop the callers of this event from destroying the webContents.
-        (event as any).defaultPrevented = false;
-      }
-
-      handleWindowLifecycleEvents({
-        embedder: event.sender,
-        guest: newGuest,
-        frameName
-      });
+    // Embedder might have been closed
+    if (!embedder.isDestroyed() && !outlivesOpener) {
+      embedder.removeListener('current-render-view-deleted' as any, closedByEmbedder);
     }
-    return true;
+  };
+  if (!outlivesOpener) {
+    embedder.once('current-render-view-deleted' as any, closedByEmbedder);
   }
-  return false;
-}
+  guest.once('destroyed', closedByUser);
+};
 
 // Security options that child windows will always inherit from parent windows
 const securityWebPreferences: { [key: string]: boolean } = {
   contextIsolation: true,
   javascript: false,
-  nativeWindowOpen: true,
   nodeIntegration: false,
-  enableRemoteModule: false,
+  nodeIntegrationInWorker: false,
   sandbox: true,
   webviewTag: false,
-  nodeIntegrationInSubFrames: false,
-  enableWebSQL: false
+  nodeIntegrationInSubFrames: false
 };
 
-function makeBrowserWindowOptions ({ embedder, features, frameName, overrideOptions, useDeprecatedBehaviorForBareValues = true, useDeprecatedBehaviorForOptionInheritance = true }: {
-  embedder: WebContents,
-  features: string,
-  frameName: string,
-  overrideOptions?: BrowserWindowConstructorOptions,
-  useDeprecatedBehaviorForBareValues?: boolean
-  useDeprecatedBehaviorForOptionInheritance?: boolean
-}) {
-  const { options: parsedOptions, webPreferences: parsedWebPreferences, additionalFeatures } = parseFeatures(features, useDeprecatedBehaviorForBareValues);
-
-  const deprecatedInheritedOptions = getDeprecatedInheritedOptions(embedder);
-
-  return {
-    additionalFeatures,
-    options: {
-      ...(useDeprecatedBehaviorForOptionInheritance && deprecatedInheritedOptions),
-      show: true,
-      title: frameName,
-      width: 800,
-      height: 600,
-      ...parsedOptions,
-      ...overrideOptions,
-      webPreferences: makeWebPreferences({ embedder, insecureParsedWebPreferences: parsedWebPreferences, secureOverrideWebPreferences: overrideOptions && overrideOptions.webPreferences, useDeprecatedBehaviorForOptionInheritance: true })
-    }
-  };
-}
-
-export function makeWebPreferences ({ embedder, secureOverrideWebPreferences = {}, insecureParsedWebPreferences: parsedWebPreferences = {}, useDeprecatedBehaviorForOptionInheritance = true }: {
-  embedder: WebContents,
-  insecureParsedWebPreferences?: ReturnType<typeof parseFeatures>['webPreferences'],
+export function makeWebPreferences({
+  embedder,
+  secureOverrideWebPreferences = {},
+  insecureParsedWebPreferences: parsedWebPreferences = {}
+}: {
+  embedder: WebContents;
+  insecureParsedWebPreferences?: ReturnType<typeof parseFeatures>['webPreferences'];
   // Note that override preferences are considered elevated, and should only be
   // sourced from the main process, as they override security defaults. If you
   // have unvetted prefs, use parsedWebPreferences.
-  secureOverrideWebPreferences?: BrowserWindowConstructorOptions['webPreferences'],
-  useDeprecatedBehaviorForBareValues?: boolean
-  useDeprecatedBehaviorForOptionInheritance?: boolean
+  secureOverrideWebPreferences?: BrowserWindowConstructorOptions['webPreferences'];
 }) {
-  const deprecatedInheritedOptions = getDeprecatedInheritedOptions(embedder);
-  const parentWebPreferences = (embedder as any).getLastWebPreferences();
+  const parentWebPreferences = embedder.getLastWebPreferences()!;
   const securityWebPreferencesFromParent = Object.keys(securityWebPreferences).reduce((map, key) => {
-    if (securityWebPreferences[key] === parentWebPreferences[key]) {
-      map[key] = parentWebPreferences[key];
+    if (securityWebPreferences[key] === parentWebPreferences[key as keyof Electron.WebPreferences]) {
+      (map as any)[key] = parentWebPreferences[key as keyof Electron.WebPreferences];
     }
     return map;
-  }, {} as any);
-  const openerId = parentWebPreferences.nativeWindowOpen ? null : embedder.id;
+  }, {} as Electron.WebPreferences);
 
   return {
-    ...(useDeprecatedBehaviorForOptionInheritance && deprecatedInheritedOptions ? deprecatedInheritedOptions.webPreferences : null),
     ...parsedWebPreferences,
     // Note that order is key here, we want to disallow the renderer's
     // ability to change important security options but allow main (via
     // setWindowOpenHandler) to change them.
     ...securityWebPreferencesFromParent,
-    ...secureOverrideWebPreferences,
-    // Sets correct openerId here to give correct options to 'new-window' event handler
-    // TODO: Figure out another way to pass this?
-    openerId
+    ...secureOverrideWebPreferences
   };
 }
 
-/**
- * Current Electron behavior is to inherit all options from the parent window.
- * In practical use, this is kind of annoying because consumers have to know
- * about the parent window's preferences in order to unset them and makes child
- * windows even more of an anomaly. In 11.0.0 we will remove this behavior and
- * only critical security preferences will be inherited by default.
- */
-function getDeprecatedInheritedOptions (embedder: WebContents) {
-  if (!(embedder as any).browserWindowOptions) {
-    // If it's a webview, return just the webPreferences.
-    return {
-      webPreferences: (embedder as any).getLastWebPreferences()
-    };
-  }
+const MULTIPART_CONTENT_TYPE = 'multipart/form-data';
+const URL_ENCODED_CONTENT_TYPE = 'application/x-www-form-urlencoded';
 
-  const { type, show, ...inheritableOptions } = (embedder as any).browserWindowOptions;
-  return inheritableOptions;
-}
-
-function formatPostDataHeaders (postData: any) {
-  if (!postData) return;
-
-  let extraHeaders = 'content-type: application/x-www-form-urlencoded';
-
-  if (postData.length > 0) {
-    const postDataFront = postData[0].bytes.toString();
-    const boundary = /^--.*[^-\r\n]/.exec(
-      postDataFront
-    );
-    if (boundary != null) {
-      extraHeaders = `content-type: multipart/form-data; boundary=${boundary[0].substr(
-        2
-      )}`;
+// Figure out appropriate headers for post data.
+export const parseContentTypeFormat = function (postData: Exclude<PostData, undefined>) {
+  if (postData.length) {
+    if (postData[0].type === 'rawData') {
+      // For multipart forms, the first element will start with the boundary
+      // notice, which looks something like `------WebKitFormBoundary12345678`
+      // Note, this regex would fail when submitting a urlencoded form with an
+      // input attribute of name="--theKey", but, uhh, don't do that?
+      const postDataFront = postData[0].bytes.toString();
+      const boundary = /^--.*[^-\r\n]/.exec(postDataFront);
+      if (boundary) {
+        return {
+          boundary: boundary[0].substr(2),
+          contentType: MULTIPART_CONTENT_TYPE
+        };
+      }
     }
   }
-
-  return extraHeaders;
-}
+  // Either the form submission didn't contain any inputs (the postData array
+  // was empty), or we couldn't find the boundary and thus we can assume this is
+  // a key=value style form.
+  return {
+    contentType: URL_ENCODED_CONTENT_TYPE
+  };
+};

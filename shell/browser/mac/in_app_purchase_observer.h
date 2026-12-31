@@ -2,14 +2,15 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_MAC_IN_APP_PURCHASE_OBSERVER_H_
-#define SHELL_BROWSER_MAC_IN_APP_PURCHASE_OBSERVER_H_
+#ifndef ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_OBSERVER_H_
+#define ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_OBSERVER_H_
 
+#include <optional>
 #include <string>
 #include <vector>
 
-#include "base/callback.h"
-#include "base/memory/weak_ptr.h"
+#include "base/functional/callback.h"
+#include "base/memory/raw_ptr_exclusion.h"
 
 #if defined(__OBJC__)
 @class InAppTransactionObserver;
@@ -21,9 +22,27 @@ namespace in_app_purchase {
 
 // --------------------------- Structures ---------------------------
 
+struct PaymentDiscount {
+  std::string identifier;
+  std::string keyIdentifier;
+  std::string nonce;
+  std::string signature;
+  int timestamp;
+
+  PaymentDiscount();
+  PaymentDiscount(const PaymentDiscount&);
+  ~PaymentDiscount();
+};
+
 struct Payment {
   std::string productIdentifier = "";
   int quantity = 1;
+  std::string applicationUsername;
+  std::optional<PaymentDiscount> paymentDiscount;
+
+  Payment();
+  Payment(const Payment&);
+  ~Payment();
 };
 
 struct Transaction {
@@ -40,6 +59,9 @@ struct Transaction {
   ~Transaction();
 };
 
+using TransactionsUpdatedCallback =
+    base::RepeatingCallback<void(const std::vector<Transaction>&)>;
+
 // --------------------------- Classes ---------------------------
 
 class TransactionObserver {
@@ -47,17 +69,17 @@ class TransactionObserver {
   TransactionObserver();
   virtual ~TransactionObserver();
 
-  virtual void OnTransactionsUpdated(
-      const std::vector<Transaction>& transactions) = 0;
+  // disable copy
+  TransactionObserver(const TransactionObserver&) = delete;
+  TransactionObserver& operator=(const TransactionObserver&) = delete;
+
+ protected:
+  void StartObserving(TransactionsUpdatedCallback callback);
 
  private:
-  InAppTransactionObserver* observer_;
-
-  base::WeakPtrFactory<TransactionObserver> weak_ptr_factory_;
-
-  DISALLOW_COPY_AND_ASSIGN(TransactionObserver);
+  RAW_PTR_EXCLUSION InAppTransactionObserver* observer_ = nullptr;
 };
 
 }  // namespace in_app_purchase
 
-#endif  // SHELL_BROWSER_MAC_IN_APP_PURCHASE_OBSERVER_H_
+#endif  // ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_OBSERVER_H_

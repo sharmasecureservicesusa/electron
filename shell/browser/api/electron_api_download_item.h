@@ -2,56 +2,63 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_ELECTRON_API_DOWNLOAD_ITEM_H_
-#define SHELL_BROWSER_API_ELECTRON_API_DOWNLOAD_ITEM_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_ELECTRON_API_DOWNLOAD_ITEM_H_
+#define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_DOWNLOAD_ITEM_H_
 
+#include <memory>
 #include <string>
-#include <vector>
 
 #include "base/files/file_path.h"
-#include "base/memory/weak_ptr.h"
+#include "base/memory/raw_ptr.h"
 #include "components/download/public/common/download_item.h"
-#include "gin/handle.h"
 #include "gin/wrappable.h"
 #include "shell/browser/event_emitter_mixin.h"
+#include "shell/browser/native_peer.h"
 #include "shell/browser/ui/file_dialog.h"
-#include "shell/common/gin_helper/pinnable.h"
-#include "url/gurl.h"
+#include "shell/common/gin_helper/self_keep_alive.h"
 
-namespace electron {
+class GURL;
 
-namespace api {
+namespace electron::api {
 
-class DownloadItem : public gin::Wrappable<DownloadItem>,
-                     public gin_helper::Pinnable<DownloadItem>,
-                     public gin_helper::EventEmitterMixin<DownloadItem>,
-                     public download::DownloadItem::Observer {
+class DownloadItem final : public gin::Wrappable<DownloadItem>,
+                           public gin_helper::EventEmitterMixin<DownloadItem> {
  public:
-  static gin::Handle<DownloadItem> FromOrCreate(v8::Isolate* isolate,
-                                                download::DownloadItem* item);
+  static DownloadItem* FromOrCreate(v8::Isolate* isolate,
+                                    download::DownloadItem* item);
 
-  static DownloadItem* FromDownloadItem(download::DownloadItem*);
+  static DownloadItem* FromDownloadItem(download::DownloadItem* item);
+
+  DownloadItem(v8::Isolate* isolate, download::DownloadItem* item);
+  ~DownloadItem() override;
 
   // gin::Wrappable
   static gin::WrapperInfo kWrapperInfo;
+  static const char* GetClassName() { return "DownloadItem"; }
   gin::ObjectTemplateBuilder GetObjectTemplateBuilder(
       v8::Isolate* isolate) override;
-  const char* GetTypeName() override;
+  const gin::WrapperInfo* wrapper_info() const override;
+  const char* GetHumanReadableName() const override;
 
   // JS API, but also C++ calls it sometimes
   void SetSavePath(const base::FilePath& path);
   base::FilePath GetSavePath() const;
   file_dialog::DialogSettings GetSaveDialogOptions() const;
 
- private:
-  DownloadItem(v8::Isolate* isolate, download::DownloadItem* download_item);
-  ~DownloadItem() override;
+  // disable copy
+  DownloadItem(const DownloadItem&) = delete;
+  DownloadItem& operator=(const DownloadItem&) = delete;
 
+ private:
+  class ItemLifecycle;
+
+  // Null once the native item is gone or the peer is released.
+  download::DownloadItem* download_item() const;
   bool CheckAlive() const;
 
-  // download::DownloadItem::Observer
-  void OnDownloadUpdated(download::DownloadItem* download) override;
-  void OnDownloadDestroyed(download::DownloadItem* download) override;
+  // Forwarded by ItemLifecycle while this wrapper is reachable.
+  void OnDownloadUpdated(download::DownloadItem* item);
+  void OnDownloadDestroyed(download::DownloadItem* item);
 
   // JS API
   void Pause();
@@ -59,32 +66,33 @@ class DownloadItem : public gin::Wrappable<DownloadItem>,
   void Resume();
   bool CanResume() const;
   void Cancel();
+  int64_t GetCurrentBytesPerSecond() const;
   int64_t GetReceivedBytes() const;
   int64_t GetTotalBytes() const;
+  int GetPercentComplete() const;
   std::string GetMimeType() const;
   bool HasUserGesture() const;
   std::string GetFilename() const;
   std::string GetContentDisposition() const;
   const GURL& GetURL() const;
-  v8::Local<v8::Value> GetURLChain(v8::Isolate*) const;
+  v8::Local<v8::Value> GetURLChain() const;
+  std::string GetInitiatorOrigin() const;
   download::DownloadItem::DownloadState GetState() const;
-  bool IsDone() const;
   void SetSaveDialogOptions(const file_dialog::DialogSettings& options);
   std::string GetLastModifiedTime() const;
   std::string GetETag() const;
   double GetStartTime() const;
+  double GetEndTime() const;
 
   base::FilePath save_path_;
   file_dialog::DialogSettings dialog_options_;
-  download::DownloadItem* download_item_;
+  std::unique_ptr<ItemLifecycle, NativePeerBase::Deleter> item_lifecycle_;
 
-  base::WeakPtrFactory<DownloadItem> weak_factory_{this};
+  raw_ptr<v8::Isolate> isolate_;
 
-  DISALLOW_COPY_AND_ASSIGN(DownloadItem);
+  gin_helper::SelfKeepAlive<DownloadItem> keep_alive_{this};
 };
 
-}  // namespace api
+}  // namespace electron::api
 
-}  // namespace electron
-
-#endif  // SHELL_BROWSER_API_ELECTRON_API_DOWNLOAD_ITEM_H_
+#endif  // ELECTRON_SHELL_BROWSER_API_ELECTRON_API_DOWNLOAD_ITEM_H_

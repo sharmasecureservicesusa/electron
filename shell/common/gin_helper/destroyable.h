@@ -2,10 +2,14 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_COMMON_GIN_HELPER_DESTROYABLE_H_
-#define SHELL_COMMON_GIN_HELPER_DESTROYABLE_H_
+#ifndef ELECTRON_SHELL_COMMON_GIN_HELPER_DESTROYABLE_H_
+#define ELECTRON_SHELL_COMMON_GIN_HELPER_DESTROYABLE_H_
 
-#include "v8/include/v8.h"
+#include "v8/include/v8-forward.h"
+
+namespace gin {
+class WrappableBase;
+}
 
 namespace gin_helper {
 
@@ -14,6 +18,10 @@ struct Destroyable {
   // Determine whether the native object has been destroyed.
   static bool IsDestroyed(v8::Local<v8::Object> object);
 
+  // Disconnect a cppgc managed object from its existing JavaScript wrapper.
+  static void MarkDestroyed(v8::Isolate* isolate,
+                            gin::WrappableBase* wrappable);
+
   // Add "destroy" and "isDestroyed" to prototype chain.
   static void MakeDestroyable(v8::Isolate* isolate,
                               v8::Local<v8::FunctionTemplate> prototype);
@@ -21,4 +29,4 @@ struct Destroyable {
 
 }  // namespace gin_helper
 
-#endif  // SHELL_COMMON_GIN_HELPER_DESTROYABLE_H_
+#endif  // ELECTRON_SHELL_COMMON_GIN_HELPER_DESTROYABLE_H_

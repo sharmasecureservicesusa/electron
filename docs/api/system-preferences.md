@@ -2,95 +2,121 @@
 
 > Get system preferences.
 
-Process: [Main](../glossary.md#main-process)
+Process: [Main](../glossary.md#main-process), [Utility](../glossary.md#utility-process)
 
-```javascript
+```js
 const { systemPreferences } = require('electron')
-console.log(systemPreferences.isDarkMode())
+
+console.log(systemPreferences.getEffectiveAppearance())
 ```
 
 ## Events
 
 The `systemPreferences` object emits the following events:
 
-### Event: 'accent-color-changed' _Windows_
+### Event: 'accent-color-changed' _Windows_ _Linux_
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/7173
+```
+-->
 
 Returns:
 
 * `event` Event
-* `newColor` String - The new RGBA color the user assigned to be their system
+* `newColor` string - The new RGBA color the user assigned to be their system
   accent color.
 
 ### Event: 'color-changed' _Windows_
 
-Returns:
-
-* `event` Event
-
-### Event: 'inverted-color-scheme-changed' _Windows_ _Deprecated_
-
-Returns:
-
-* `event` Event
-* `invertedColorScheme` Boolean - `true` if an inverted color scheme (a high contrast color scheme with light text and dark backgrounds) is being used, `false` otherwise.
-
-**Deprecated:** Should use the new [`updated`](native-theme.md#event-updated) event on the `nativeTheme` module.
-
-### Event: 'high-contrast-color-scheme-changed' _Windows_ _Deprecated_
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/7561
+```
+-->
 
 Returns:
 
 * `event` Event
-* `highContrastColorScheme` Boolean - `true` if a high contrast theme is being used, `false` otherwise.
-
-**Deprecated:** Should use the new [`updated`](native-theme.md#event-updated) event on the `nativeTheme` module.
 
 ## Methods
 
-### `systemPreferences.isDarkMode()` _macOS_ _Windows_ _Deprecated_
-
-Returns `Boolean` - Whether the system is in Dark Mode.
-
-**Deprecated:** Should use the new [`nativeTheme.shouldUseDarkColors`](native-theme.md#nativethemeshouldusedarkcolors-readonly) API.
-
 ### `systemPreferences.isSwipeTrackingFromScrollEventsEnabled()` _macOS_
 
-Returns `Boolean` - Whether the Swipe between pages setting is on.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/6686
+```
+-->
+
+Returns `boolean` - Whether the Swipe between pages setting is on.
 
 ### `systemPreferences.postNotification(event, userInfo[, deliverImmediately])` _macOS_
 
-* `event` String
-* `userInfo` Record<String, any>
-* `deliverImmediately` Boolean (optional) - `true` to post notifications immediately even when the subscribing app is inactive.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/6752
+```
+-->
+
+* `event` string
+* `userInfo` Record\<string, any\>
+* `deliverImmediately` boolean (optional) - `true` to post notifications immediately even when the subscribing app is inactive.
 
 Posts `event` as native notifications of macOS. The `userInfo` is an Object
 that contains the user information dictionary sent along with the notification.
 
 ### `systemPreferences.postLocalNotification(event, userInfo)` _macOS_
 
-* `event` String
-* `userInfo` Record<String, any>
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/6752
+```
+-->
+
+* `event` string
+* `userInfo` Record\<string, any\>
 
 Posts `event` as native notifications of macOS. The `userInfo` is an Object
 that contains the user information dictionary sent along with the notification.
 
 ### `systemPreferences.postWorkspaceNotification(event, userInfo)` _macOS_
 
-* `event` String
-* `userInfo` Record<String, any>
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/12093
+```
+-->
+
+* `event` string
+* `userInfo` Record\<string, any\>
 
 Posts `event` as native notifications of macOS. The `userInfo` is an Object
 that contains the user information dictionary sent along with the notification.
 
 ### `systemPreferences.subscribeNotification(event, callback)` _macOS_
 
-* `event` String
-* `callback` Function
-  * `event` String
-  * `userInfo` Record<String, unknown>
-  * `object` String
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/5282
+```
+-->
 
-Returns `Number` - The ID of this subscription
+* `event` string | null
+* `callback` Function
+  * `event` string
+  * `userInfo` Record\<string, unknown\>
+  * `object` string
+
+Returns `number` - The ID of this subscription
 
 Subscribes to native notifications of macOS, `callback` will be called with
 `callback(event, userInfo)` when the corresponding `event` happens. The
@@ -109,31 +135,62 @@ example values of `event` are:
 * `AppleColorPreferencesChangedNotification`
 * `AppleShowScrollBarsSettingChanged`
 
+If `event` is null, the `NSDistributedNotificationCenter` doesn’t use it as criteria for delivery to the observer. See [docs](https://developer.apple.com/documentation/foundation/nsnotificationcenter/1411723-addobserverforname?language=objc)  for more information.
+
 ### `systemPreferences.subscribeLocalNotification(event, callback)` _macOS_
 
-* `event` String
-* `callback` Function
-  * `event` String
-  * `userInfo` Record<String, unknown>
-  * `object` String
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/6150
+```
+-->
 
-Returns `Number` - The ID of this subscription
+* `event` string | null
+* `callback` Function
+  * `event` string
+  * `userInfo` Record\<string, unknown\>
+  * `object` string
+
+Returns `number` - The ID of this subscription
 
 Same as `subscribeNotification`, but uses `NSNotificationCenter` for local defaults.
 This is necessary for events such as `NSUserDefaultsDidChangeNotification`.
+`callback` is always called on the main thread. Notifications posted on other
+threads are delivered to it asynchronously.
+
+If `event` is null, the `NSNotificationCenter` doesn’t use it as criteria for delivery to the observer. See [docs](https://developer.apple.com/documentation/foundation/nsnotificationcenter/1411723-addobserverforname?language=objc) for more information.
 
 ### `systemPreferences.subscribeWorkspaceNotification(event, callback)` _macOS_
 
-* `event` String
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/12093
+```
+-->
+
+* `event` string | null
 * `callback` Function
-  * `event` String
-  * `userInfo` Record<String, unknown>
-  * `object` String
+  * `event` string
+  * `userInfo` Record\<string, unknown\>
+  * `object` string
+
+Returns `number` - The ID of this subscription
 
 Same as `subscribeNotification`, but uses `NSWorkspace.sharedWorkspace.notificationCenter`.
 This is necessary for events such as `NSWorkspaceDidActivateApplicationNotification`.
 
+If `event` is null, the `NSWorkspaceNotificationCenter` doesn’t use it as criteria for delivery to the observer. See [docs](https://developer.apple.com/documentation/foundation/nsnotificationcenter/1411723-addobserverforname?language=objc) for more information.
+
 ### `systemPreferences.unsubscribeNotification(id)` _macOS_
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/5282
+```
+-->
 
 * `id` Integer
 
@@ -141,11 +198,25 @@ Removes the subscriber with `id`.
 
 ### `systemPreferences.unsubscribeLocalNotification(id)` _macOS_
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/6150
+```
+-->
+
 * `id` Integer
 
 Same as `unsubscribeNotification`, but removes the subscriber from `NSNotificationCenter`.
 
 ### `systemPreferences.unsubscribeWorkspaceNotification(id)` _macOS_
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/12093
+```
+-->
 
 * `id` Integer
 
@@ -153,17 +224,24 @@ Same as `unsubscribeNotification`, but removes the subscriber from `NSWorkspace.
 
 ### `systemPreferences.registerDefaults(defaults)` _macOS_
 
-* `defaults` Record<String, String | Boolean | Number> - a dictionary of (`key: value`) user defaults
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/11395
+```
+-->
+
+* `defaults` Record\<string, string | boolean | number\> - a dictionary of (`key: value`) user defaults
 
 Add the specified defaults to your application's `NSUserDefaults`.
 
-### `systemPreferences.getUserDefault(key, type)` _macOS_
+### `systemPreferences.getUserDefault<Type extends keyof UserDefaultTypes>(key, type)` _macOS_
 
-* `key` String
-* `type` String - Can be `string`, `boolean`, `integer`, `float`, `double`,
+* `key` string
+* `type` Type - Can be `string`, `boolean`, `integer`, `float`, `double`,
   `url`, `array` or `dictionary`.
 
-Returns `any` - The value of `key` in `NSUserDefaults`.
+Returns [`UserDefaultTypes[Type]`](structures/user-default-types.md) - The value of `key` in `NSUserDefaults`.
 
 Some popular `key` and `type`s are:
 
@@ -175,11 +253,11 @@ Some popular `key` and `type`s are:
 * `NSPreferredWebServices`: `dictionary`
 * `NSUserDictionaryReplacementItems`: `array`
 
-### `systemPreferences.setUserDefault(key, type, value)` _macOS_
+### `systemPreferences.setUserDefault<Type extends keyof UserDefaultTypes>(key, type, value)` _macOS_
 
-* `key` String
-* `type` String - Can be `string`, `boolean`, `integer`, `float`, `double`, `url`, `array` or `dictionary`.
-* `value` String
+* `key` string
+* `type` Type - Can be `string`, `boolean`, `integer`, `float`, `double`, `url`, `array` or `dictionary`.
+* `value` UserDefaultTypes\[Type]
 
 Set the value of `key` in `NSUserDefaults`.
 
@@ -192,46 +270,28 @@ Some popular `key` and `type`s are:
 
 ### `systemPreferences.removeUserDefault(key)` _macOS_
 
-* `key` String
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/10746
+```
+-->
+
+* `key` string
 
 Removes the `key` in `NSUserDefaults`. This can be used to restore the default
 or global value of a `key` previously set with `setUserDefault`.
 
-### `systemPreferences.isAeroGlassEnabled()` _Windows_
+### `systemPreferences.getAccentColor()`
 
-Returns `Boolean` - `true` if [DWM composition][dwm-composition] (Aero Glass) is
-enabled, and `false` otherwise.
-
-An example of using it to determine if you should create a transparent window or
-not (transparent windows won't work correctly when DWM composition is disabled):
-
-```javascript
-const { BrowserWindow, systemPreferences } = require('electron')
-const browserOptions = { width: 1000, height: 800 }
-
-// Make the window transparent only if the platform supports it.
-if (process.platform !== 'win32' || systemPreferences.isAeroGlassEnabled()) {
-  browserOptions.transparent = true
-  browserOptions.frame = false
-}
-
-// Create the window.
-const win = new BrowserWindow(browserOptions)
-
-// Navigate.
-if (browserOptions.transparent) {
-  win.loadURL(`file://${__dirname}/index.html`)
-} else {
-  // No transparency, so we load a fallback that uses basic styles.
-  win.loadURL(`file://${__dirname}/fallback.html`)
-}
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/7173
 ```
+-->
 
-[dwm-composition]:https://msdn.microsoft.com/en-us/library/windows/desktop/aa969540.aspx
-
-### `systemPreferences.getAccentColor()` _Windows_ _macOS_
-
-Returns `String` - The users current system wide accent color preference in RGBA
+Returns `string` - The users current system wide accent color preference in RGBA
 hexadecimal form.
 
 ```js
@@ -246,7 +306,14 @@ This API is only available on macOS 10.14 Mojave or newer.
 
 ### `systemPreferences.getColor(color)` _Windows_ _macOS_
 
-* `color` String - One of the following values:
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/7561
+```
+-->
+
+* `color` string - One of the following values:
   * On **Windows**:
     * `3d-dark-shadow` - Dark shadow for three-dimensional display elements.
     * `3d-face` - Face color for three-dimensional display elements and for dialog
@@ -289,7 +356,6 @@ This API is only available on macOS 10.14 Mojave or newer.
     * `window-frame` - Window frame.
     * `window-text` - Text in windows.
   * On **macOS**
-    * `alternate-selected-control-text` - The text on a selected surface in a list or table. _deprecated_
     * `control-background` - The background of a large interface element, such as a browser or table.
     * `control` - The surface of a control.
     * `control-text` -The text of a control that isn’t disabled.
@@ -323,17 +389,24 @@ This API is only available on macOS 10.14 Mojave or newer.
     * `window-background` - The background of a window.
     * `window-frame-text` - The text in the window's titlebar area.
 
-Returns `String` - The system color setting in RGB hexadecimal form (`#ABCDEF`).
+Returns `string` - The system color setting in RGBA hexadecimal form (`#RRGGBBAA`).
 See the [Windows docs][windows-colors] and the [macOS docs][macos-colors] for more details.
 
 The following colors are only available on macOS 10.14: `find-highlight`, `selected-content-background`, `separator`, `unemphasized-selected-content-background`, `unemphasized-selected-text-background`, and `unemphasized-selected-text`.
 
-[windows-colors]:https://msdn.microsoft.com/en-us/library/windows/desktop/ms724371(v=vs.85).aspx
-[macos-colors]:https://developer.apple.com/design/human-interface-guidelines/macos/visual-design/color#dynamic-system-colors
+[windows-colors]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getsyscolor
+[macos-colors]: https://developer.apple.com/design/human-interface-guidelines/macos/visual-design/color#dynamic-system-colors
 
 ### `systemPreferences.getSystemColor(color)` _macOS_
 
-* `color` String - One of the following values:
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/16248
+```
+-->
+
+* `color` string - One of the following values:
   * `blue`
   * `brown`
   * `gray`
@@ -344,83 +417,90 @@ The following colors are only available on macOS 10.14: `find-highlight`, `selec
   * `red`
   * `yellow`
 
-Returns `String` - The standard system color formatted as `#RRGGBBAA`.
+Returns `string` - The standard system color formatted as `#RRGGBBAA`.
 
 Returns one of several standard system colors that automatically adapt to vibrancy and changes in accessibility settings like 'Increase contrast' and 'Reduce transparency'. See [Apple Documentation](https://developer.apple.com/design/human-interface-guidelines/macos/visual-design/color#system-colors) for  more details.
 
-### `systemPreferences.isInvertedColorScheme()` _Windows_ _Deprecated_
-
-Returns `Boolean` - `true` if an inverted color scheme (a high contrast color scheme with light text and dark backgrounds) is active, `false` otherwise.
-
-**Deprecated:** Should use the new [`nativeTheme.shouldUseInvertedColorScheme`](native-theme.md#nativethemeshoulduseinvertedcolorscheme-macos-windows-readonly) API.
-
-### `systemPreferences.isHighContrastColorScheme()` _macOS_ _Windows_ _Deprecated_
-
-Returns `Boolean` - `true` if a high contrast theme is active, `false` otherwise.
-
-**Deprecated:** Should use the new [`nativeTheme.shouldUseHighContrastColors`](native-theme.md#nativethemeshouldusehighcontrastcolors-macos-windows-readonly) API.
-
 ### `systemPreferences.getEffectiveAppearance()` _macOS_
 
-Returns `String` - Can be `dark`, `light` or `unknown`.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/14755
+```
+-->
+
+Returns `string` - Can be `dark`, `light` or `unknown`.
 
 Gets the macOS appearance setting that is currently applied to your application,
 maps to [NSApplication.effectiveAppearance](https://developer.apple.com/documentation/appkit/nsapplication/2967171-effectiveappearance?language=objc)
 
-### `systemPreferences.getAppLevelAppearance()` _macOS_ _Deprecated_
-
-Returns `String` | `null` - Can be `dark`, `light` or `unknown`.
-
-Gets the macOS appearance setting that you have declared you want for
-your application, maps to [NSApplication.appearance](https://developer.apple.com/documentation/appkit/nsapplication/2967170-appearance?language=objc).
-You can use the `setAppLevelAppearance` API to set this value.
-
-### `systemPreferences.setAppLevelAppearance(appearance)` _macOS_ _Deprecated_
-
-* `appearance` String | null - Can be `dark` or `light`
-
-Sets the appearance setting for your application, this should override the
-system default and override the value of `getEffectiveAppearance`.
-
 ### `systemPreferences.canPromptTouchID()` _macOS_
 
-Returns `Boolean` - whether or not this device has the ability to use Touch ID.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/16707
+```
+-->
 
-**NOTE:** This API will return `false` on macOS systems older than Sierra 10.12.2.
+Returns `boolean` - whether or not this device has the ability to use Touch ID.
 
 ### `systemPreferences.promptTouchID(reason)` _macOS_
 
-* `reason` String - The reason you are asking for Touch ID authentication
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/16707
+```
+-->
+
+* `reason` string - The reason you are asking for Touch ID authentication
 
 Returns `Promise<void>` - resolves if the user has successfully authenticated with Touch ID.
 
-```javascript
+```js
 const { systemPreferences } = require('electron')
 
-systemPreferences.promptTouchID('To get consent for a Security-Gated Thing').then(success => {
-  console.log('You have successfully authenticated with Touch ID!')
-}).catch(err => {
-  console.log(err)
-})
+systemPreferences
+  .promptTouchID('To get consent for a Security-Gated Thing')
+  .then((success) => {
+    console.log('You have successfully authenticated with Touch ID!')
+  })
+  .catch((err) => {
+    console.log(err)
+  })
 ```
 
 This API itself will not protect your user data; rather, it is a mechanism to allow you to do so. Native apps will need to set [Access Control Constants](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags?language=objc) like [`kSecAccessControlUserPresence`](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/ksecaccesscontroluserpresence?language=objc) on their keychain entry so that reading it would auto-prompt for Touch ID biometric consent. This could be done with [`node-keytar`](https://github.com/atom/node-keytar), such that one would store an encryption key with `node-keytar` and only fetch it if `promptTouchID()` resolves.
 
-**NOTE:** This API will return a rejected Promise on macOS systems older than Sierra 10.12.2.
-
 ### `systemPreferences.isTrustedAccessibilityClient(prompt)` _macOS_
 
-* `prompt` Boolean - whether or not the user will be informed via prompt if the current process is untrusted.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/16119
+```
+-->
 
-Returns `Boolean` - `true` if the current process is a trusted accessibility client and `false` if it is not.
+* `prompt` boolean - whether or not the user will be informed via prompt if the current process is untrusted.
+
+Returns `boolean` - `true` if the current process is a trusted accessibility client and `false` if it is not.
 
 ### `systemPreferences.getMediaAccessStatus(mediaType)` _Windows_ _macOS_
 
-* `mediaType` String - Can be `microphone`, `camera` or `screen`.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/15624
+```
+-->
 
-Returns `String` - Can be `not-determined`, `granted`, `denied`, `restricted` or `unknown`.
+* `mediaType` string - Can be `microphone`, `camera` or `screen`.
 
-This user consent was not required on macOS 10.13 High Sierra or lower so this method will always return `granted`.
+Returns `string` - Can be `not-determined`, `granted`, `denied`, `restricted` or `unknown`.
+
+This user consent was not required on macOS 10.13 High Sierra so this method will always return `granted`.
 macOS 10.14 Mojave or higher requires consent for `microphone` and `camera` access.
 macOS 10.15 Catalina or higher requires consent for `screen` access.
 
@@ -429,39 +509,72 @@ It will always return `granted` for `screen` and for all media types on older ve
 
 ### `systemPreferences.askForMediaAccess(mediaType)` _macOS_
 
-* `mediaType` String - the type of media being requested; can be `microphone`, `camera`.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/15624
+```
+-->
 
-Returns `Promise<Boolean>` - A promise that resolves with `true` if consent was granted and `false` if it was denied. If an invalid `mediaType` is passed, the promise will be rejected. If an access request was denied and later is changed through the System Preferences pane, a restart of the app will be required for the new permissions to take effect. If access has already been requested and denied, it _must_ be changed through the preference pane; an alert will not pop up and the promise will resolve with the existing access status.
+* `mediaType` string - the type of media being requested; can be `microphone`, `camera`.
 
-**Important:** In order to properly leverage this API, you [must set](https://developer.apple.com/documentation/avfoundation/cameras_and_media_capture/requesting_authorization_for_media_capture_on_macos?language=objc) the `NSMicrophoneUsageDescription` and `NSCameraUsageDescription` strings in your app's `Info.plist` file. The values for these keys will be used to populate the permission dialogs so that the user will be properly informed as to the purpose of the permission request. See [Electron Application Distribution](../tutorial/application-distribution.md#macos) for more information about how to set these in the context of Electron.
+Returns `Promise<boolean>` - A promise that resolves with `true` if consent was granted and `false` if it was denied. If an invalid `mediaType` is passed, the promise will be rejected. If an access request was denied and later is changed through the System Preferences pane, a restart of the app will be required for the new permissions to take effect. If access has already been requested and denied, it _must_ be changed through the preference pane; an alert will not pop up and the promise will resolve with the existing access status.
 
-This user consent was not required until macOS 10.14 Mojave, so this method will always return `true` if your system is running 10.13 High Sierra or lower.
+**Important:** In order to properly leverage this API, you [must set](https://developer.apple.com/documentation/avfoundation/cameras_and_media_capture/requesting_authorization_for_media_capture_on_macos?language=objc) the `NSMicrophoneUsageDescription` and `NSCameraUsageDescription` strings in your app's `Info.plist` file. The values for these keys will be used to populate the permission dialogs so that the user will be properly informed as to the purpose of the permission request. See [Electron Application Distribution](../tutorial/application-distribution.md#rebranding-with-downloaded-binaries) for more information about how to set these in the context of Electron.
+
+This user consent was not required until macOS 10.14 Mojave, so this method will always return `true` if your system is running 10.13 High Sierra.
 
 ### `systemPreferences.getAnimationSettings()`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/17382
+changes:
+  - pr-url: https://github.com/electron/electron/pull/55805
+    description: "Added `prefersAnimatedImagesStartPaused` to the returned object."
+```
+-->
+
 Returns `Object`:
 
-* `shouldRenderRichAnimation` Boolean - Returns true if rich animations should be rendered. Looks at session type (e.g. remote desktop) and accessibility settings to give guidance for heavy animations.
-* `scrollAnimationsEnabledBySystem` Boolean - Determines on a per-platform basis whether scroll animations (e.g. produced by home/end key) should be enabled.
-* `prefersReducedMotion` Boolean - Determines whether the user desires reduced motion based on platform APIs.
+* `shouldRenderRichAnimation` boolean - Returns true if rich animations should be rendered. Looks at session type (e.g. remote desktop) and accessibility settings to give guidance for heavy animations.
+* `scrollAnimationsEnabledBySystem` boolean - Determines on a per-platform basis whether scroll animations (e.g. produced by home/end key) should be enabled.
+* `prefersReducedMotion` boolean - Determines whether the user desires reduced motion based on platform APIs.
+* `prefersAnimatedImagesStartPaused` boolean - Determines whether the user prefers that animated images (e.g. GIFs) start paused, so they play only when the user chooses. On macOS 14 and later, this is `true` when the "Auto-play animated images" accessibility setting is off. Always `false` on Windows and Linux, which have no equivalent setting, and on earlier versions of macOS.
 
 Returns an object with system animation settings.
 
+To be notified when `prefersAnimatedImagesStartPaused` changes on macOS, pass `com.apple.accessibility.reduce.motion.autoplay.animated.images.status` (the value of [`AXAnimatedImagesEnabledDidChangeNotification`](https://developer.apple.com/documentation/accessibility/axanimatedimagesenableddidchangenotification)) to [`systemPreferences.subscribeLocalNotification()`](#systempreferencessubscribelocalnotificationevent-callback-macos).
+
 ## Properties
 
-### `systemPreferences.appLevelAppearance` _macOS_
+### `systemPreferences.accessibilityDisplayShouldReduceTransparency` _macOS_ _Deprecated_
 
-A `String` property that can be `dark`, `light` or `unknown`. It determines the macOS appearance setting for
-your application. This maps to values in: [NSApplication.appearance](https://developer.apple.com/documentation/appkit/nsapplication/2967170-appearance?language=objc). Setting this will override the
-system default as well as the value of `getEffectiveAppearance`.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/39631
+deprecated:
+  - pr-url: https://github.com/electron/electron/pull/42862
+    breaking-changes-header: deprecated-systempreferencesaccessibilitydisplayshouldreducetransparency
+```
+-->
 
-Possible values that can be set are `dark` and `light`, and possible return values are `dark`, `light`, and `unknown`.
+A `boolean` property which determines whether the app avoids using semitransparent backgrounds. This maps to [NSWorkspace.accessibilityDisplayShouldReduceTransparency](https://developer.apple.com/documentation/appkit/nsworkspace/1533006-accessibilitydisplayshouldreduce)
 
-This property is only available on macOS 10.14 Mojave or newer.
+**Deprecated:** Use the new [`nativeTheme.prefersReducedTransparency`](native-theme.md#nativethemeprefersreducedtransparency-readonly) API.
 
 ### `systemPreferences.effectiveAppearance` _macOS_ _Readonly_
 
-A `String` property that can be `dark`, `light` or `unknown`.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/19656
+```
+-->
+
+A `string` property that can be `dark`, `light` or `unknown`.
 
 Returns the macOS appearance setting that is currently applied to your application,
 maps to [NSApplication.effectiveAppearance](https://developer.apple.com/documentation/appkit/nsapplication/2967171-effectiveappearance?language=objc)

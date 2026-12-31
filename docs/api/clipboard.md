@@ -1,277 +1,238 @@
 # clipboard
 
+<!--
+```YAML history
+deprecated:
+  - pr-url: https://github.com/electron/electron/pull/48877
+    description: "Using the `clipboard` API directly in the renderer process is deprecated."
+    breaking-changes-header: deprecated-clipboard-api-access-from-renderer-processes
+```
+-->
+
 > Perform copy and paste operations on the system clipboard.
 
-Process: [Main](../glossary.md#main-process), [Renderer](../glossary.md#renderer-process)
+Process: [Main](../glossary.md#main-process)
 
-On Linux, there is also a `selection` clipboard. To manipulate it
-you need to pass `selection` to each method:
+The `clipboard` module is modeled after the
+[W3C Clipboard API](https://w3c.github.io/clipboard-apis/#clipboard-interface):
+`clipboard.read()` returns a `Promise` that resolves with a list of
+[`ClipboardItem`](clipboard-item.md) objects, and `clipboard.write()`
+accepts an array of `ClipboardItem` instances that map
+[MIME types](https://developer.mozilla.org/en-US/docs/Web/HTTP/MIME_types)
+to [Blob](https://developer.mozilla.org/en-US/docs/Web/API/Blob) payloads.
 
-```javascript
+In addition to the standard MIME types (`text/plain`, `text/html`,
+`text/rtf`, `image/png`, `image/jpeg`, …), Electron exposes a small
+set of custom formats so the clipboard can carry desktop-specific
+payloads. These follow the W3C
+[custom format proposal](https://github.com/w3c/editing/blob/gh-pages/docs/clipboard-pickling/explainer.md#custom-formats),
+using an `electron` prefix instead of `web` to avoid collisions. The
+custom formats Electron exposes are:
+
+* `electron application/bookmark` — a URL bookmark. Unlike every other
+  MIME type/custom format, its payload is a [ClipboardBookmark](structures/clipboard-bookmark.md) object
+  on both the write and read sides rather than a `Blob`, so
+  `getType('electron application/bookmark')` resolves to
+  `{ title: string, url: string }`.
+* `electron application/findtext` (_macOS_) — the contents of the
+  active app's find pasteboard.
+* `electron application/osclipboard;format="<name>"` — a raw payload
+  for a platform-specific clipboard format. The `<name>` is the
+  platform format (e.g. `HTML Format` on Windows or
+  `public.utf8-plain-text` on macOS). `clipboard.read()` also surfaces
+  any platform clipboard format that has no standard MIME mapping under
+  this custom format, so a raw OS format round-trips through the same string
+  on write and read.
+
+Beyond the well-known MIME types, both `clipboard.read()` and
+`clipboard.write()` accept arbitrary MIME types including custom formats starting with
+the `web` prefix (followed by a space, e.g. `web application/x.my-format`)
+that follow the W3C [web custom format proposal](https://github.com/w3c/editing/blob/gh-pages/docs/clipboard-pickling/explainer.md#custom-formats).
+
+```js
+const { clipboard, ClipboardItem } = require('electron')
+
+async function writeClipboard() {
+  await clipboard.write([
+    new ClipboardItem({
+      'web application/x.my-app-clip': new Blob(['arbitrary payload'])
+    })
+  ])
+}
+
+writeClipboard()
+```
+
+On Linux there is also a `selection` clipboard. It is exposed via the
+[`clipboard.selection`](#clipboardselection-linux-readonly) sub-namespace,
+which mirrors the top-level `clipboard` interface.
+The `selection` clipboard operates against the
+selection clipboard instead of the system clipboard.
+
+It exposes the same surface as the top-level `clipboard` module, but
+each method targets the selection clipboard rather than the system
+clipboard. The two clipboards are independent: writing via
+`clipboard.selection` does not affect the data returned by
+`clipboard.read()` (and vice versa).
+
+> [!NOTE]
+> The `selection` clipboard does not support the W3C [web custom format](https://github.com/w3c/editing/blob/gh-pages/docs/clipboard-pickling/explainer.md#custom-formats).
+
+```js
 const { clipboard } = require('electron')
 
-clipboard.writeText('Example String', 'selection')
-console.log(clipboard.readText('selection'))
+async function run() {
+  await clipboard.selection.writeText('Example string')
+  console.log(await clipboard.selection.readText())
+}
+
+run()
 ```
 
 ## Methods
 
-The `clipboard` module has the following methods:
+The `clipboard` module has the following methods.
 
-**Note:** Experimental APIs are marked as such and could be removed in future.
+### `clipboard.readText()`
 
-### `clipboard.readText([type])`
-
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
-
-Returns `String` - The content in the clipboard as plain text.
-
-```js
-const { clipboard } = require('electron')
-
-clipboard.writeText('hello i am a bit of text!')
-
-const text = clipboard.readText()
-console.log(text)
-// hello i am a bit of text!'
-```
-
-### `clipboard.writeText(text[, type])`
-
-* `text` String
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
-
-Writes the `text` into the clipboard as plain text.
+Returns `Promise<string>` - A promise that resolves with the content of the
+clipboard as plain text. Modeled after the W3C
+[`navigator.clipboard.readText`](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/readText)
+API.
 
 ```js
 const { clipboard } = require('electron')
 
-const text = 'hello i am a bit of text!'
-clipboard.writeText(text)
+async function readText() {
+  await clipboard.writeText('hello i am a bit of text!')
+  const text = await clipboard.readText()
+  console.log(text)
+  // 'hello i am a bit of text!'
+}
+
+readText()
 ```
 
-### `clipboard.readHTML([type])`
+### `clipboard.writeText(text)`
 
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
+* `text` string
 
-Returns `String` - The content in the clipboard as markup.
+Returns `Promise<void>` - A promise that resolves once the text has been
+written to the clipboard. Modeled after the W3C
+[`navigator.clipboard.writeText`](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText)
+API.
 
 ```js
 const { clipboard } = require('electron')
 
-clipboard.writeHTML('<b>Hi</b>')
-const html = clipboard.readHTML()
+async function writeClipboardText() {
+  await clipboard.writeText('hello i am a bit of text!')
+}
 
-console.log(html)
-// <meta charset='utf-8'><b>Hi</b>
+writeClipboardText()
 ```
 
-### `clipboard.writeHTML(markup[, type])`
+### `clipboard.read()`
 
-* `markup` String
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
-
-Writes `markup` to the clipboard.
+Returns `Promise<ClipboardItem[]>` - A promise that resolves with an array of
+[ClipboardItem](clipboard-item.md) objects containing the clipboard's
+contents.
 
 ```js
 const { clipboard } = require('electron')
 
-clipboard.writeHTML('<b>Hi</b')
+async function dumpClipboard() {
+  const items = await clipboard.read()
+  for (const item of items) {
+    for (const type of item.types) {
+      const blob = await item.getType(type)
+      console.log(type, blob)
+    }
+  }
+}
+
+dumpClipboard()
 ```
 
-### `clipboard.readImage([type])`
+### `clipboard.write(data)`
 
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2144
+```
+-->
 
-Returns [`NativeImage`](native-image.md) - The image content in the clipboard.
+* `data` [ClipboardItem](clipboard-item.md)[] - An array of
+  [`ClipboardItem`](clipboard-item.md) instances constructed via
+  `new ClipboardItem({ [mime]: payload })`.
 
-### `clipboard.writeImage(image[, type])`
+Returns `Promise<void>` - Resolves once the data has been written to the
+clipboard. All entries supplied in a single `write()` call are committed
+to the system clipboard atomically.
 
-* `image` [NativeImage](native-image.md)
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
+```js
+const { clipboard, ClipboardItem, nativeImage } = require('electron')
 
-Writes `image` to the clipboard.
+const png = nativeImage.createFromPath('/path/to/icon.png').toPNG()
 
-### `clipboard.readRTF([type])`
+async function writeClipboard() {
+  await clipboard.write([
+    new ClipboardItem({
+      'text/plain': 'hello',
+      'text/html': '<b>hello</b>',
+      'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }),
+      'electron application/bookmark': {
+        title: 'Electron',
+        url: 'https://electronjs.org'
+      }
+    })
+  ])
+}
 
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
+writeClipboard()
+```
 
-Returns `String` - The content in the clipboard as RTF.
+### `clipboard.has(mimetype)`
+
+* `mimetype` string - MIME type to check
+
+Returns `Promise<boolean>` - A promise that resolves with `true` if the
+clipboard contains data of the specified `mimetype`, otherwise `false`.
+To check for a raw format, eg `public/utf8-plain-text`, use the `electron application/osclipboard`
+custom format (`electron application/osclipboard;format="public/utf8-plain-text"`).
 
 ```js
 const { clipboard } = require('electron')
 
-clipboard.writeRTF('{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\f0\\pard\nThis is some {\\b bold} text.\\par\n}')
+async function check() {
+  const hasFormat = await clipboard.has('text/html')
+  console.log(hasFormat)
+  // 'true' or 'false'
+  const rawFormat = 'electron application/osclipboard;format="public/utf8-plain-text"'
+  const hasRawFormat = await clipboard.has(rawFormat)
+}
 
-const rtf = clipboard.readRTF()
-console.log(rtf)
-// {\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\f0\\pard\nThis is some {\\b bold} text.\\par\n}
+check()
 ```
 
-### `clipboard.writeRTF(text[, type])`
-
-* `text` String
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
-
-Writes the `text` into the clipboard in RTF.
-
-```js
-const { clipboard } = require('electron')
-
-const rtf = '{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\f0\\pard\nThis is some {\\b bold} text.\\par\n}'
-clipboard.writeRTF(rtf)
-```
-
-### `clipboard.readBookmark()` _macOS_ _Windows_
-
-Returns `Object`:
-
-* `title` String
-* `url` String
-
-Returns an Object containing `title` and `url` keys representing the bookmark in
-the clipboard. The `title` and `url` values will be empty strings when the
-bookmark is unavailable.
-
-### `clipboard.writeBookmark(title, url[, type])` _macOS_ _Windows_
-
-* `title` String
-* `url` String
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
-
-Writes the `title` and `url` into the clipboard as a bookmark.
-
-**Note:** Most apps on Windows don't support pasting bookmarks into them so
-you can use `clipboard.write` to write both a bookmark and fallback text to the
-clipboard.
-
-```js
-const { clipboard } = require('electron')
-
-clipboard.writeBookmark({
-  text: 'https://electronjs.org',
-  bookmark: 'Electron Homepage'
-})
-```
-
-### `clipboard.readFindText()` _macOS_
-
-Returns `String` - The text on the find pasteboard, which is the pasteboard that holds information about the current state of the active application’s find panel.
-
-This method uses synchronous IPC when called from the renderer process.
-The cached value is reread from the find pasteboard whenever the application is activated.
-
-### `clipboard.writeFindText(text)` _macOS_
-
-* `text` String
-
-Writes the `text` into the find pasteboard (the pasteboard that holds information about the current state of the active application’s find panel) as plain text. This method uses synchronous IPC when called from the renderer process.
-
-### `clipboard.clear([type])`
-
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
+### `clipboard.clear()`
 
 Clears the clipboard content.
 
-### `clipboard.availableFormats([type])`
+## Properties
 
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
+### `clipboard.selection` _Linux_ _Readonly_
 
-Returns `String[]` - An array of supported formats for the clipboard `type`.
-
-```js
-const { clipboard } = require('electron')
-
-const formats = clipboard.availableFormats()
-console.log(formats)
-// [ 'text/plain', 'text/html' ]
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/51707
 ```
+-->
 
-### `clipboard.has(format[, type])` _Experimental_
-
-* `format` String
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
-
-Returns `Boolean` - Whether the clipboard supports the specified `format`.
-
-```js
-const { clipboard } = require('electron')
-
-const hasFormat = clipboard.has('<p>selection</p>')
-console.log(hasFormat)
-// 'true' or 'false
-```
-
-### `clipboard.read(format)` _Experimental_
-
-* `format` String
-
-Returns `String` - Reads `format` type from the clipboard.
-
-### `clipboard.readBuffer(format)` _Experimental_
-
-* `format` String
-
-Returns `Buffer` - Reads `format` type from the clipboard.
-
-```js
-const { clipboard } = require('electron')
-
-const buffer = Buffer.from('this is binary', 'utf8')
-clipboard.writeBuffer('public.utf8-plain-text', buffer)
-
-const ret = clipboard.readBuffer('public.utf8-plain-text')
-
-console.log(buffer.equals(out))
-// true
-```
-
-### `clipboard.writeBuffer(format, buffer[, type])` _Experimental_
-
-* `format` String
-* `buffer` Buffer
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
-
-Writes the `buffer` into the clipboard as `format`.
-
-```js
-const { clipboard } = require('electron')
-
-const buffer = Buffer.from('writeBuffer', 'utf8')
-clipboard.writeBuffer('public.utf8-plain-text', buffer)
-```
-
-### `clipboard.write(data[, type])`
-
-* `data` Object
-  * `text` String (optional)
-  * `html` String (optional)
-  * `image` [NativeImage](native-image.md) (optional)
-  * `rtf` String (optional)
-  * `bookmark` String (optional) - The title of the URL at `text`.
-* `type` String (optional) - Can be `selection` or `clipboard`; default is 'clipboard'. `selection` is only available on Linux.
-
-Writes `data` to the clipboard.
-
-```js
-const { clipboard } = require('electron')
-
-clipboard.write({
-  text: 'test',
-  html: '<b>Hi</b>',
-  rtf: '{\\rtf1\\utf8 text}',
-  bookmark: 'a title'
-})
-
-console.log(clipboard.readText())
-// 'test'
-
-console.log(clipboard.readHTML())
-// <meta charset='utf-8'><b>Hi</b>
-
-console.log(clipboard.readRTF())
-// '{\\rtf1\\utf8 text}'
-
-console.log(clipboard.readBookmark())
-// { title: 'a title', url: 'test' }
-```
+A `Clipboard` property — a `Clipboard` object on Linux that
+operates against the selection clipboard instead of the system clipboard,
+and `undefined` on all other platforms. It exposes the same `read`,
+`write`, `readText`, `writeText`, `has`, and `clear` methods as the
+top-level `clipboard` module.

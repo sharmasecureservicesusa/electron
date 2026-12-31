@@ -4,34 +4,30 @@
 
 #include "shell/browser/api/electron_api_native_theme.h"
 
-#include "base/mac/sdk_forward_declarations.h"
 #include "shell/browser/mac/electron_application.h"
 
-namespace electron {
+namespace electron::api {
 
-namespace api {
-
-void NativeTheme::UpdateMacOSAppearanceForOverrideValue(
-    ui::NativeTheme::ThemeSource override) {
-  if (@available(macOS 10.14, *)) {
-    NSAppearance* new_appearance;
-    switch (override) {
-      case ui::NativeTheme::ThemeSource::kForcedDark:
-        new_appearance =
-            [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-        break;
-      case ui::NativeTheme::ThemeSource::kForcedLight:
-        new_appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-        break;
-      case ui::NativeTheme::ThemeSource::kSystem:
-      default:
-        new_appearance = nil;
-        break;
-    }
-    [[NSApplication sharedApplication] setAppearance:new_appearance];
+void NativeTheme::UpdateMacOSAppearanceForOverrideValue(ThemeSource override) {
+  NSAppearance* new_appearance;
+  switch (override) {
+    case ThemeSource::kForcedDark:
+      new_appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+      break;
+    case ThemeSource::kForcedLight:
+      new_appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+      break;
+    case ThemeSource::kSystem:
+    default:
+      new_appearance = nil;
+      break;
   }
+  [[NSApplication sharedApplication] setAppearance:new_appearance];
 }
 
-}  // namespace api
+bool NativeTheme::ShouldDifferentiateWithoutColor() {
+  return [[NSWorkspace sharedWorkspace]
+      accessibilityDisplayShouldDifferentiateWithoutColor];
+}
 
-}  // namespace electron
+}  // namespace electron::api

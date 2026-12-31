@@ -4,11 +4,13 @@
 
 #include "shell/common/gin_helper/locker.h"
 
+#include "shell/common/process_util.h"
+
 namespace gin_helper {
 
 Locker::Locker(v8::Isolate* isolate) {
-  if (IsBrowserProcess())
-    locker_ = std::make_unique<v8::Locker>(isolate);
+  if (electron::IsBrowserProcess())
+    locker_.emplace(isolate);
 }
 
 Locker::~Locker() = default;

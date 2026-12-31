@@ -2,18 +2,15 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_COMMON_PLATFORM_UTIL_H_
-#define SHELL_COMMON_PLATFORM_UTIL_H_
+#ifndef ELECTRON_SHELL_COMMON_PLATFORM_UTIL_H_
+#define ELECTRON_SHELL_COMMON_PLATFORM_UTIL_H_
 
+#include <optional>
 #include <string>
 
-#include "base/callback_forward.h"
 #include "base/files/file_path.h"
+#include "base/functional/callback_forward.h"
 #include "build/build_config.h"
-
-#if defined(OS_WIN)
-#include "base/strings/string16.h"
-#endif
 
 class GURL;
 
@@ -32,6 +29,7 @@ void OpenPath(const base::FilePath& full_path, OpenCallback callback);
 struct OpenExternalOptions {
   bool activate = true;
   base::FilePath working_dir;
+  bool log_usage = false;
 };
 
 // Open the given external protocol URL in the desktop's default manner.
@@ -46,22 +44,35 @@ void TrashItem(const base::FilePath& full_path,
 
 void Beep();
 
-#if defined(OS_WIN)
+#if BUILDFLAG(IS_WIN)
 // SHGetFolderPath calls not covered by Chromium
 bool GetFolderPath(int key, base::FilePath* result);
+
+// Check if nul device can be used.
+bool IsNulDeviceEnabled();
 #endif
 
-#if defined(OS_MAC)
-bool GetLoginItemEnabled();
-bool SetLoginItemEnabled(bool enabled);
+#if BUILDFLAG(IS_MAC)
+std::string GetLoginItemEnabled(const std::string& type,
+                                const std::string& service_name);
+bool SetLoginItemEnabled(const std::string& type,
+                         const std::string& service_name,
+                         bool enabled);
 #endif
 
-#if defined(OS_LINUX)
-// Returns a success flag.
-// Unlike libgtkui, does *not* use "chromium-browser.desktop" as a fallback.
-bool GetDesktopName(std::string* setme);
+#if BUILDFLAG(IS_LINUX)
+// Returns a desktop name (e.g. 'myapp.desktop') if available.
+// Unlike libgtkui, this does *not* use "chromium-browser.desktop" as a
+// fallback.
+// https://specifications.freedesktop.org/desktop-entry/latest/file-naming.html
+std::optional<std::string> GetDesktopName();
+
+// Returns the app id (e.g. 'myapp') if available.
+// This is equivalent to the basename of `GetDesktopName()`.
+// https://developer.gnome.org/documentation/tutorials/application-id.html
+std::optional<std::string> GetXdgAppId();
 #endif
 
 }  // namespace platform_util
 
-#endif  // SHELL_COMMON_PLATFORM_UTIL_H_
+#endif  // ELECTRON_SHELL_COMMON_PLATFORM_UTIL_H_

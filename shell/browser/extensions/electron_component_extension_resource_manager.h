@@ -1,27 +1,36 @@
-// Copyright 2014 The Chromium Authors. All rights reserved.
+// Copyright 2014 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_EXTENSIONS_ELECTRON_COMPONENT_EXTENSION_RESOURCE_MANAGER_H_
-#define SHELL_BROWSER_EXTENSIONS_ELECTRON_COMPONENT_EXTENSION_RESOURCE_MANAGER_H_
+#ifndef ELECTRON_SHELL_BROWSER_EXTENSIONS_ELECTRON_COMPONENT_EXTENSION_RESOURCE_MANAGER_H_
+#define ELECTRON_SHELL_BROWSER_EXTENSIONS_ELECTRON_COMPONENT_EXTENSION_RESOURCE_MANAGER_H_
 
-#include <stddef.h>
+#include <memory>
 
-#include <map>
-#include <string>
-
-#include "base/files/file_path.h"
-#include "base/macros.h"
 #include "extensions/browser/component_extension_resource_manager.h"
+#include "extensions/buildflags/buildflags.h"
+#include "extensions/common/extension_id.h"
 
-struct GritResourceMap;
+static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+
+namespace content {
+class BrowserContext;
+}
 
 namespace extensions {
 
+// Refs
+// //chrome/browser/extensions/chrome_component_extension_resource_manager.h
 class ElectronComponentExtensionResourceManager
     : public ComponentExtensionResourceManager {
  public:
   ElectronComponentExtensionResourceManager();
+
+  ElectronComponentExtensionResourceManager(
+      const ElectronComponentExtensionResourceManager&) = delete;
+  ElectronComponentExtensionResourceManager& operator=(
+      const ElectronComponentExtensionResourceManager&) = delete;
+
   ~ElectronComponentExtensionResourceManager() override;
 
   // Overridden from ComponentExtensionResourceManager:
@@ -29,22 +38,18 @@ class ElectronComponentExtensionResourceManager
                                     const base::FilePath& resource_path,
                                     int* resource_id) const override;
   const ui::TemplateReplacements* GetTemplateReplacementsForExtension(
-      const std::string& extension_id) const override;
+      const ExtensionId& extension_id,
+      content::BrowserContext* context) const override;
 
  private:
-  void AddComponentResourceEntries(const GritResourceMap* entries, size_t size);
+  class Data;
 
-  // A map from a resource path to the resource ID.  Used by
-  // IsComponentExtensionResource.
-  std::map<base::FilePath, int> path_to_resource_id_;
+  void LazyInitData() const;
 
-  // A map from an extension ID to its i18n template replacements.
-  std::map<std::string, ui::TemplateReplacements>
-      extension_template_replacements_;
-
-  DISALLOW_COPY_AND_ASSIGN(ElectronComponentExtensionResourceManager);
+  // Logically const. Initialized on demand to keep browser start-up fast.
+  mutable std::unique_ptr<const Data> data_;
 };
 
 }  // namespace extensions
 
-#endif  // SHELL_BROWSER_EXTENSIONS_ELECTRON_COMPONENT_EXTENSION_RESOURCE_MANAGER_H_
+#endif  // ELECTRON_SHELL_BROWSER_EXTENSIONS_ELECTRON_COMPONENT_EXTENSION_RESOURCE_MANAGER_H_

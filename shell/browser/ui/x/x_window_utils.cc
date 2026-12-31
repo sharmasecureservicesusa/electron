@@ -8,45 +8,41 @@
 
 #include "base/environment.h"
 #include "base/strings/string_util.h"
-#include "base/threading/thread_restrictions.h"
 #include "dbus/bus.h"
 #include "dbus/message.h"
 #include "dbus/object_proxy.h"
+#include "shell/common/thread_restrictions.h"
 #include "ui/base/x/x11_util.h"
-#include "ui/gfx/x/x11_atom_cache.h"
+#include "ui/gfx/x/connection.h"
 #include "ui/gfx/x/xproto.h"
-#include "ui/gfx/x/xproto_util.h"
 
 namespace electron {
 
-void SetWMSpecState(x11::Window window, bool enabled, x11::Atom state) {
-  ui::SendClientMessage(window, ui::GetX11RootWindow(),
-                        x11::GetAtom("_NET_WM_STATE"),
-                        {enabled ? 1 : 0, static_cast<uint32_t>(state),
-                         static_cast<uint32_t>(x11::Window::None), 1, 0});
-}
-
 void SetWindowType(x11::Window window, const std::string& type) {
   std::string type_prefix = "_NET_WM_WINDOW_TYPE_";
-  x11::Atom window_type = x11::GetAtom(type_prefix + base::ToUpperASCII(type));
-  x11::SetProperty(window, x11::GetAtom("_NET_WM_WINDOW_TYPE"), x11::Atom::ATOM,
-                   window_type);
+  std::string window_type_str = type_prefix + base::ToUpperASCII(type);
+  auto* connection = x11::Connection::Get();
+  x11::Atom window_type = connection->GetAtom(window_type_str.c_str());
+  connection->SetProperty(window, connection->GetAtom("_NET_WM_WINDOW_TYPE"),
+                          x11::Atom::ATOM, window_type);
 }
 
 bool ShouldUseGlobalMenuBar() {
-  base::ThreadRestrictions::ScopedAllowIO allow_io;
-  std::unique_ptr<base::Environment> env(base::Environment::Create());
+  ScopedAllowBlockingForElectron allow_blocking;
+  auto env = base::Environment::Create();
   if (env->HasVar("ELECTRON_FORCE_WINDOW_MENU_BAR"))
     return false;
 
-  dbus::Bus::Options options;
-  scoped_refptr<dbus::Bus> bus(new dbus::Bus(options));
+  auto bus = base::MakeRefCounted<dbus::Bus>(dbus::Bus::Options{});
 
   dbus::ObjectProxy* object_proxy =
       bus->GetObjectProxy(DBUS_SERVICE_DBUS, dbus::ObjectPath(DBUS_PATH_DBUS));
   dbus::MethodCall method_call(DBUS_INTERFACE_DBUS, "ListNames");
-  std::unique_ptr<dbus::Response> response(object_proxy->CallMethodAndBlock(
-      &method_call, dbus::ObjectProxy::TIMEOUT_USE_DEFAULT));
+  std::unique_ptr<dbus::Response> response =
+      object_proxy
+          ->CallMethodAndBlock(&method_call,
+                               dbus::ObjectProxy::TIMEOUT_USE_DEFAULT)
+          .value_or(nullptr);
   if (!response) {
     bus->ShutdownAndBlock();
     return false;
@@ -77,7 +73,7 @@ void MoveWindowToForeground(x11::Window window) {
 
 void MoveWindowAbove(x11::Window window, x11::Window other_window) {
   ui::SendClientMessage(window, ui::GetX11RootWindow(),
-                        x11::GetAtom("_NET_RESTACK_WINDOW"),
+                        x11::Connection::Get()->GetAtom("_NET_RESTACK_WINDOW"),
                         {2, static_cast<uint32_t>(other_window),
                          static_cast<uint32_t>(x11::StackMode::Above), 0, 0});
 }

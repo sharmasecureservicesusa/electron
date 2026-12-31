@@ -6,16 +6,19 @@ app.whenReady().then(async function () {
   const name = 'test';
   const value = 'true';
 
-  const set = () => persistentSession.cookies.set({
-    url,
-    name,
-    value,
-    expirationDate: Date.now() + 60000
-  });
+  const set = () =>
+    persistentSession.cookies.set({
+      url,
+      name,
+      value,
+      expirationDate: Math.floor((Date.now() + 60000) / 1000),
+      sameSite: 'strict'
+    });
 
-  const get = () => persistentSession.cookies.get({
-    url
-  });
+  const get = () =>
+    persistentSession.cookies.get({
+      url
+    });
 
   const maybeRemove = async (pred) => {
     if (pred()) {
@@ -33,7 +36,7 @@ app.whenReady().then(async function () {
 
     process.stdout.write(`${one.length}${two.length}${three.length}`);
   } catch (e) {
-    process.stdout.write('ERROR');
+    process.stdout.write(`ERROR : ${e.message}`);
   } finally {
     process.stdout.end();
 

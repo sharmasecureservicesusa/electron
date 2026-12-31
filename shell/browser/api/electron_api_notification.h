@@ -2,122 +2,147 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_ELECTRON_API_NOTIFICATION_H_
-#define SHELL_BROWSER_API_ELECTRON_API_NOTIFICATION_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_ELECTRON_API_NOTIFICATION_H_
+#define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_NOTIFICATION_H_
 
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "base/strings/utf_string_conversions.h"
+#include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "gin/wrappable.h"
 #include "shell/browser/event_emitter_mixin.h"
+#include "shell/browser/native_peer.h"
 #include "shell/browser/notifications/notification.h"
-#include "shell/browser/notifications/notification_delegate.h"
 #include "shell/browser/notifications/notification_presenter.h"
-#include "shell/common/gin_helper/cleaned_up_at_exit.h"
 #include "shell/common/gin_helper/constructible.h"
-#include "shell/common/gin_helper/error_thrower.h"
 #include "ui/gfx/image/image.h"
 
 namespace gin {
 class Arguments;
-template <typename T>
-class Handle;
 }  // namespace gin
 
-namespace electron {
+namespace gin_helper {
+class ErrorThrower;
+}  // namespace gin_helper
 
-namespace api {
+namespace electron::api {
 
-class Notification : public gin::Wrappable<Notification>,
-                     public gin_helper::EventEmitterMixin<Notification>,
-                     public gin_helper::Constructible<Notification>,
-                     public gin_helper::CleanedUpAtExit,
-                     public NotificationDelegate {
+class Notification final : public gin::Wrappable<Notification>,
+                           public gin_helper::EventEmitterMixin<Notification>,
+                           public gin_helper::Constructible<Notification> {
  public:
   static bool IsSupported();
+  static v8::Local<v8::Promise> GetHistory(v8::Isolate* isolate);
+  static void Remove(gin::Arguments* args);
+  static void RemoveAll();
+  static void RemoveGroup(const std::string& group_id);
+
+#if BUILDFLAG(IS_WIN)
+  // Register a callback to handle all notification activations.
+  // The callback is invoked for every activation (click, reply, action)
+  // regardless of whether the Notification object is still in memory.
+  // If an activation already occurred, callback is invoked immediately.
+  // Callback remains registered until replaced by another call.
+  static void HandleActivation(v8::Isolate* isolate,
+                               v8::Local<v8::Function> callback);
+#endif
 
   // gin_helper::Constructible
-  static gin::Handle<Notification> New(gin_helper::ErrorThrower thrower,
-                                       gin::Arguments* args);
-  static v8::Local<v8::ObjectTemplate> FillObjectTemplate(
-      v8::Isolate*,
-      v8::Local<v8::ObjectTemplate>);
-
-  // NotificationDelegate:
-  void NotificationAction(int index) override;
-  void NotificationClick() override;
-  void NotificationReplied(const std::string& reply) override;
-  void NotificationDisplayed() override;
-  void NotificationDestroyed() override;
-  void NotificationClosed() override;
-  void NotificationFailed(const std::string& error) override;
+  static Notification* New(gin_helper::ErrorThrower thrower,
+                           gin::Arguments* args);
+  static void FillObjectTemplate(v8::Isolate*, v8::Local<v8::ObjectTemplate>);
+  static const char* GetClassName() { return "Notification"; }
 
   // gin::Wrappable
   static gin::WrapperInfo kWrapperInfo;
+  const gin::WrapperInfo* wrapper_info() const override;
+  const char* GetHumanReadableName() const override;
 
- protected:
+  // disable copy
+  Notification(const Notification&) = delete;
+  Notification& operator=(const Notification&) = delete;
+
+  // Public for cppgc::MakeGarbageCollected.
   explicit Notification(gin::Arguments* args);
   ~Notification() override;
+
+  // Constructor for restored notifications (used by GetHistory).
+  // Does not set presenter_ or parse options — only populates fields from
+  // the delivered notification info.
+  explicit Notification(const NotificationInfo& info);
+
+ private:
+  class PlatformLifecycle;
+
+  void NotificationAction(int action_index, int selection_index);
+  void NotificationClick();
+  void NotificationReplied(const std::string& reply);
+  void NotificationDisplayed();
+  void NotificationClosed(const std::string& reason);
+  void NotificationFailed(const std::string& error);
 
   void Show();
   void Close();
 
   // Prop Getters
-  base::string16 GetTitle() const;
-  base::string16 GetSubtitle() const;
-  base::string16 GetBody() const;
-  bool GetSilent() const;
-  bool GetHasReply() const;
-  base::string16 GetTimeoutType() const;
-  base::string16 GetReplyPlaceholder() const;
-  base::string16 GetUrgency() const;
-  base::string16 GetSound() const;
-  std::vector<electron::NotificationAction> GetActions() const;
-  base::string16 GetCloseButtonText() const;
-  base::string16 GetToastXml() const;
+  const std::string& id() const { return id_; }
+  const std::string& group_id() const { return group_id_; }
+  const std::u16string& group_title() const { return group_title_; }
+  const std::u16string& title() const { return title_; }
+  const std::u16string& subtitle() const { return subtitle_; }
+  const std::u16string& body() const { return body_; }
+  bool is_silent() const { return silent_; }
+  bool has_reply() const { return has_reply_; }
+  const std::u16string& timeout_type() const { return timeout_type_; }
+  const std::u16string& reply_placeholder() const { return reply_placeholder_; }
+  const std::u16string& urgency() const { return urgency_; }
+  const std::u16string& sound() const { return sound_; }
+  const std::vector<electron::NotificationAction>& actions() const {
+    return actions_;
+  }
+  const std::u16string& close_button_text() const { return close_button_text_; }
+  const std::u16string& toast_xml() const { return toast_xml_; }
 
   // Prop Setters
-  void SetTitle(const base::string16& new_title);
-  void SetSubtitle(const base::string16& new_subtitle);
-  void SetBody(const base::string16& new_body);
+  void SetTitle(const std::u16string& new_title);
+  void SetSubtitle(const std::u16string& new_subtitle);
+  void SetBody(const std::u16string& new_body);
   void SetSilent(bool new_silent);
   void SetHasReply(bool new_has_reply);
-  void SetUrgency(const base::string16& new_urgency);
-  void SetTimeoutType(const base::string16& new_timeout_type);
-  void SetReplyPlaceholder(const base::string16& new_reply_placeholder);
-  void SetSound(const base::string16& sound);
+  void SetUrgency(const std::u16string& new_urgency);
+  void SetTimeoutType(const std::u16string& new_timeout_type);
+  void SetReplyPlaceholder(const std::u16string& new_placeholder);
+  void SetSound(const std::u16string& sound);
   void SetActions(const std::vector<electron::NotificationAction>& actions);
-  void SetCloseButtonText(const base::string16& text);
-  void SetToastXml(const base::string16& new_toast_xml);
+  void SetCloseButtonText(const std::u16string& text);
+  void SetToastXml(const std::u16string& new_toast_xml);
 
- private:
-  base::string16 title_;
-  base::string16 subtitle_;
-  base::string16 body_;
+  std::string id_;
+  std::string group_id_;
+  std::u16string group_title_;
+  std::u16string title_;
+  std::u16string subtitle_;
+  std::u16string body_;
   gfx::Image icon_;
-  base::string16 icon_path_;
-  bool has_icon_ = false;
   bool silent_ = false;
   bool has_reply_ = false;
-  base::string16 timeout_type_;
-  base::string16 reply_placeholder_;
-  base::string16 sound_;
-  base::string16 urgency_;
+  std::u16string timeout_type_;
+  std::u16string reply_placeholder_;
+  std::u16string sound_;
+  std::u16string urgency_;
   std::vector<electron::NotificationAction> actions_;
-  base::string16 close_button_text_;
-  base::string16 toast_xml_;
+  std::u16string close_button_text_;
+  std::u16string toast_xml_;
+  bool is_restored_ = false;
 
-  electron::NotificationPresenter* presenter_;
+  raw_ptr<electron::NotificationPresenter> presenter_;
 
-  base::WeakPtr<electron::Notification> notification_;
-
-  DISALLOW_COPY_AND_ASSIGN(Notification);
+  std::unique_ptr<PlatformLifecycle, NativePeerBase::Deleter>
+      platform_lifecycle_;
 };
 
-}  // namespace api
+}  // namespace electron::api
 
-}  // namespace electron
-
-#endif  // SHELL_BROWSER_API_ELECTRON_API_NOTIFICATION_H_
+#endif  // ELECTRON_SHELL_BROWSER_API_ELECTRON_API_NOTIFICATION_H_

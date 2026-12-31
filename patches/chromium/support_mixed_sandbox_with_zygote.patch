@@ -22,63 +22,59 @@ However, the patch would need to be reviewed by the security team, as it
 does touch a security-sensitive class.
 
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
-index b0309af577e9929b7cf244a2f076d5942ce45c5b..cd53727d64bf7d3b265fb6e3e95fa3b5390b091f 100644
+index 6d3f0d578529773c3678640b350c5d22527515b8..3cd56c4aa31bc27698804d8c3bd84757f29a52bb 100644
 --- a/content/browser/renderer_host/render_process_host_impl.cc
 +++ b/content/browser/renderer_host/render_process_host_impl.cc
-@@ -400,6 +400,11 @@ class RendererSandboxedProcessLauncherDelegate
-   {
-   }
+@@ -2199,6 +2199,10 @@ bool RenderProcessHostImpl::Init() {
+     std::unique_ptr<SandboxedProcessLauncherDelegate> sandbox_delegate =
+         std::make_unique<RendererSandboxedProcessLauncherDelegateWin>(
+             *cmd_line, IsPdf(), IsJitDisabled(), GetID());
++#elif BUILDFLAG(USE_ZYGOTE)
++    bool use_zygote = !cmd_line->HasSwitch(switches::kNoZygote);
++    std::unique_ptr<SandboxedProcessLauncherDelegate> sandbox_delegate =
++        std::make_unique<RendererSandboxedProcessLauncherDelegate>(use_zygote);
+ #else
+     std::unique_ptr<SandboxedProcessLauncherDelegate> sandbox_delegate =
+         std::make_unique<RendererSandboxedProcessLauncherDelegate>();
+diff --git a/content/browser/renderer_host/renderer_sandboxed_process_launcher_delegate.cc b/content/browser/renderer_host/renderer_sandboxed_process_launcher_delegate.cc
+index b21b30d0df1bae7af269adc3d1dbf4ba9abd99af..30e1d9302913c2f2804e3c0ed07bb0fed2740801 100644
+--- a/content/browser/renderer_host/renderer_sandboxed_process_launcher_delegate.cc
++++ b/content/browser/renderer_host/renderer_sandboxed_process_launcher_delegate.cc
+@@ -36,6 +36,9 @@ namespace content {
  
-+#if BUILDFLAG(USE_ZYGOTE_HANDLE)
+ #if BUILDFLAG(USE_ZYGOTE)
+ ZygoteCommunication* RendererSandboxedProcessLauncherDelegate::GetZygote() {
++  if (!use_zygote_) {
++    return nullptr;
++  }
+   const base::CommandLine& browser_command_line =
+       *base::CommandLine::ForCurrentProcess();
+   base::CommandLine::StringType renderer_prefix =
+diff --git a/content/browser/renderer_host/renderer_sandboxed_process_launcher_delegate.h b/content/browser/renderer_host/renderer_sandboxed_process_launcher_delegate.h
+index 99a9fda1bc8c3971206da724ad1ee880a98d6dd2..0e1b27c27160cfaa38a122c4919bc29f6b66739f 100644
+--- a/content/browser/renderer_host/renderer_sandboxed_process_launcher_delegate.h
++++ b/content/browser/renderer_host/renderer_sandboxed_process_launcher_delegate.h
+@@ -25,6 +25,11 @@ class CONTENT_EXPORT RendererSandboxedProcessLauncherDelegate
+  public:
+   RendererSandboxedProcessLauncherDelegate() = default;
+ 
++#if BUILDFLAG(USE_ZYGOTE)
 +  RendererSandboxedProcessLauncherDelegate(bool use_zygote):
 +    use_zygote_(use_zygote) {}
 +#endif
 +
-   ~RendererSandboxedProcessLauncherDelegate() override {}
+   ~RendererSandboxedProcessLauncherDelegate() override = default;
  
- #if defined(OS_WIN)
-@@ -421,6 +426,9 @@ class RendererSandboxedProcessLauncherDelegate
+ #if BUILDFLAG(USE_ZYGOTE)
+@@ -37,6 +42,11 @@ class CONTENT_EXPORT RendererSandboxedProcessLauncherDelegate
  
- #if BUILDFLAG(USE_ZYGOTE_HANDLE)
-   ZygoteHandle GetZygote() override {
-+    if (!use_zygote_) {
-+      return nullptr;
-+    }
-     const base::CommandLine& browser_command_line =
-         *base::CommandLine::ForCurrentProcess();
-     base::CommandLine::StringType renderer_prefix =
-@@ -435,10 +443,13 @@ class RendererSandboxedProcessLauncherDelegate
-     return sandbox::policy::SandboxType::kRenderer;
-   }
- 
--#if defined(OS_WIN)
-  private:
-+#if defined(OS_WIN)
-   const bool renderer_code_integrity_enabled_;
- #endif
-+#if BUILDFLAG(USE_ZYGOTE_HANDLE)
+   // sandbox::policy::SandboxDelegate:
+   sandbox::mojom::Sandbox GetSandboxType() override;
++
++ private:
++#if BUILDFLAG(USE_ZYGOTE)
 +  bool use_zygote_ = true;
 +#endif
  };
  
- const char kSessionStorageHolderKey[] = "kSessionStorageHolderKey";
-@@ -1806,11 +1817,18 @@ bool RenderProcessHostImpl::Init() {
-       cmd_line->PrependWrapper(renderer_prefix);
-     AppendRendererCommandLine(cmd_line.get());
- 
-+#if BUILDFLAG(USE_ZYGOTE_HANDLE)
-+    bool use_zygote = !cmd_line->HasSwitch(switches::kNoZygote);
-+    auto delegate = std::make_unique<RendererSandboxedProcessLauncherDelegate>(use_zygote);
-+#else
-+    auto delegate = std::make_unique<RendererSandboxedProcessLauncherDelegate>();
-+#endif
-+
-     // Spawn the child process asynchronously to avoid blocking the UI thread.
-     // As long as there's no renderer prefix, we can use the zygote process
-     // at this stage.
-     child_process_launcher_ = std::make_unique<ChildProcessLauncher>(
--        std::make_unique<RendererSandboxedProcessLauncherDelegate>(),
-+        std::move(delegate),
-         std::move(cmd_line), GetID(), this, std::move(mojo_invitation_),
-         base::BindRepeating(&RenderProcessHostImpl::OnMojoError, id_),
-         GetV8SnapshotFilesToPreload());
+ #if BUILDFLAG(IS_WIN)

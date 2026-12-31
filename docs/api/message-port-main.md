@@ -14,11 +14,28 @@ channel messaging.
 
 ## Class: MessagePortMain
 
-Process: [Main](../glossary.md#main-process)
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/22404
+```
+-->
+
+> Port interface for channel messaging in the main process.
+
+Process: [Main](../glossary.md#main-process)<br />
+_This class is not exported from the `'electron'` module. It is only available as a return value of other methods in the Electron API._
 
 ### Instance Methods
 
 #### `port.postMessage(message, [transfer])`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/22404
+```
+-->
 
 * `message` any
 * `transfer` MessagePortMain[] (optional)
@@ -28,16 +45,37 @@ to other browsing contexts.
 
 #### `port.start()`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/22404
+```
+-->
+
 Starts the sending of messages queued on the port. Messages will be queued
 until this method is called.
 
 #### `port.close()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/22404
+```
+-->
 
 Disconnects the port, so it is no longer active.
 
 ### Instance Events
 
 #### Event: 'message'
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/22404
+```
+-->
 
 Returns:
 
@@ -49,7 +87,15 @@ Emitted when a MessagePortMain object receives a message.
 
 #### Event: 'close'
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/22532
+```
+-->
+
 Emitted when the remote end of a MessagePortMain object becomes disconnected.
 
 [`MessagePort`]: https://developer.mozilla.org/en-US/docs/Web/API/MessagePort
 [Channel Messaging API]: https://developer.mozilla.org/en-US/docs/Web/API/Channel_Messaging_API
+[event-emitter]: https://nodejs.org/api/events.html#events_class_eventemitter

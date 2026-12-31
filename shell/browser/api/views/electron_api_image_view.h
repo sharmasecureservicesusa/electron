@@ -2,41 +2,50 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_VIEWS_ELECTRON_API_IMAGE_VIEW_H_
-#define SHELL_BROWSER_API_VIEWS_ELECTRON_API_IMAGE_VIEW_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_VIEWS_ELECTRON_API_IMAGE_VIEW_H_
+#define ELECTRON_SHELL_BROWSER_API_VIEWS_ELECTRON_API_IMAGE_VIEW_H_
 
-#include "gin/handle.h"
 #include "shell/browser/api/electron_api_view.h"
-#include "ui/gfx/image/image.h"
-#include "ui/views/controls/image_view.h"
 
-namespace electron {
+namespace gfx {
+class Image;
+}
 
-namespace api {
+namespace gin {
+class Arguments;
+}  // namespace gin
 
-class ImageView : public View {
+namespace views {
+class ImageView;
+}  // namespace views
+
+namespace electron::api {
+
+class ImageView final : public View {
  public:
-  static gin_helper::WrappableBase* New(gin_helper::Arguments* args);
+  static ImageView* New(gin::Arguments* args);
 
-  static void BuildPrototype(v8::Isolate* isolate,
-                             v8::Local<v8::FunctionTemplate> prototype);
+  // gin::Wrappable
+  static const gin::WrapperInfo kWrapperInfo;
+  const gin::WrapperInfo* wrapper_info() const override;
+  const char* GetHumanReadableName() const override;
 
-  void SetImage(const gfx::Image& image);
+  // gin_helper::Constructible
+  using ConstructibleParent = View;
+  static void FillObjectTemplate(v8::Isolate* isolate,
+                                 v8::Local<v8::ObjectTemplate> templ);
+  static const char* GetClassName() { return "ImageView"; }
 
- protected:
+  // Make public for cppgc::MakeGarbageCollected.
   ImageView();
   ~ImageView() override;
 
-  views::ImageView* image_view() const {
-    return static_cast<views::ImageView*>(view());
-  }
+  void SetImage(const gfx::Image& image);
 
  private:
-  DISALLOW_COPY_AND_ASSIGN(ImageView);
+  views::ImageView* image_view() const;
 };
 
-}  // namespace api
+}  // namespace electron::api
 
-}  // namespace electron
-
-#endif  // SHELL_BROWSER_API_VIEWS_ELECTRON_API_IMAGE_VIEW_H_
+#endif  // ELECTRON_SHELL_BROWSER_API_VIEWS_ELECTRON_API_IMAGE_VIEW_H_

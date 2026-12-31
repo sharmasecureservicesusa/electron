@@ -2,87 +2,102 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_ELECTRON_API_POWER_MONITOR_H_
-#define SHELL_BROWSER_API_ELECTRON_API_POWER_MONITOR_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_ELECTRON_API_POWER_MONITOR_H_
+#define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_POWER_MONITOR_H_
 
+#include "base/functional/callback_forward.h"
 #include "base/power_monitor/power_observer.h"
 #include "gin/wrappable.h"
 #include "shell/browser/event_emitter_mixin.h"
-#include "shell/common/gin_helper/pinnable.h"
-#include "ui/base/idle/idle.h"
 
-#if defined(OS_LINUX)
+#if BUILDFLAG(IS_LINUX)
 #include "shell/browser/lib/power_observer_linux.h"
 #endif
 
-namespace electron {
+#if BUILDFLAG(IS_WIN)
+#include <memory>
 
-namespace api {
+#include "base/win/windows_types.h"
+#endif
 
-class PowerMonitor : public gin::Wrappable<PowerMonitor>,
-                     public gin_helper::EventEmitterMixin<PowerMonitor>,
-                     public gin_helper::Pinnable<PowerMonitor>,
-                     public base::PowerObserver {
+namespace gin {
+class ObjectTemplateBuilder;
+}  // namespace gin
+
+#if BUILDFLAG(IS_WIN)
+namespace ui {
+class SessionChangeObserver;
+}  // namespace ui
+#endif
+
+namespace electron::api {
+
+class PowerMonitor final : public gin::Wrappable<PowerMonitor>,
+                           public gin_helper::EventEmitterMixin<PowerMonitor>,
+                           private base::PowerStateObserver,
+                           private base::PowerSuspendObserver,
+                           private base::PowerThermalObserver {
  public:
-  static v8::Local<v8::Value> Create(v8::Isolate* isolate);
+  static PowerMonitor* Create(v8::Isolate* isolate);
 
   // gin::Wrappable
-  static gin::WrapperInfo kWrapperInfo;
+  static const gin::WrapperInfo kWrapperInfo;
+  const gin::WrapperInfo* wrapper_info() const override;
+  const char* GetHumanReadableName() const override;
   gin::ObjectTemplateBuilder GetObjectTemplateBuilder(
       v8::Isolate* isolate) override;
-  const char* GetTypeName() override;
+  const char* GetClassName() const { return "PowerMonitor"; }
 
- private:
-  explicit PowerMonitor(v8::Isolate* isolate);
+  // Make public for cppgc::MakeGarbageCollected.
+  PowerMonitor();
   ~PowerMonitor() override;
 
-#if defined(OS_LINUX)
+  // disable copy
+  PowerMonitor(const PowerMonitor&) = delete;
+  PowerMonitor& operator=(const PowerMonitor&) = delete;
+
+ private:
+#if BUILDFLAG(IS_LINUX)
   void SetListeningForShutdown(bool);
 #endif
 
-  // Called by native calles.
+  // Called by native callers.
   bool ShouldShutdown();
 
-#if defined(OS_MAC) || defined(OS_WIN)
-  void InitPlatformSpecificMonitors();
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+  // Returns a callback for the platform shutdown handler that calls
+  // ShouldShutdown() through a weak reference to this monitor.
+  base::RepeatingCallback<bool()> MakeShutdownHandler();
 #endif
 
-  // base::PowerObserver implementations:
-  void OnPowerStateChange(bool on_battery_power) override;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  void InitPlatformSpecificMonitors();
+  void DestroyPlatformSpecificMonitors();
+#endif
+
+  // base::PowerStateObserver implementations:
+  void OnBatteryPowerStatusChange(
+      BatteryPowerStatus battery_power_status) override;
+
+  // base::PowerSuspendObserver implementations:
   void OnSuspend() override;
   void OnResume() override;
 
-#if defined(OS_WIN)
-  // Static callback invoked when a message comes in to our messaging window.
-  static LRESULT CALLBACK WndProcStatic(HWND hwnd,
-                                        UINT message,
-                                        WPARAM wparam,
-                                        LPARAM lparam);
+  // base::PowerThermalObserver
+  void OnThermalStateChange(DeviceThermalState new_state) override;
+  void OnSpeedLimitChange(int speed_limit) override;
 
-  LRESULT CALLBACK WndProc(HWND hwnd,
-                           UINT message,
-                           WPARAM wparam,
-                           LPARAM lparam);
+#if BUILDFLAG(IS_WIN)
+  void OnSessionChange(WPARAM wparam, const bool* is_current_session);
 
-  // The window class of |window_|.
-  ATOM atom_;
-
-  // The handle of the module that contains the window procedure of |window_|.
-  HMODULE instance_;
-
-  // The window used for processing events.
-  HWND window_;
+  std::unique_ptr<ui::SessionChangeObserver> session_change_observer_;
 #endif
 
-#if defined(OS_LINUX)
+#if BUILDFLAG(IS_LINUX)
   PowerObserverLinux power_observer_linux_{this};
 #endif
-
-  DISALLOW_COPY_AND_ASSIGN(PowerMonitor);
 };
 
-}  // namespace api
+}  // namespace electron::api
 
-}  // namespace electron
-
-#endif  // SHELL_BROWSER_API_ELECTRON_API_POWER_MONITOR_H_
+#endif  // ELECTRON_SHELL_BROWSER_API_ELECTRON_API_POWER_MONITOR_H_

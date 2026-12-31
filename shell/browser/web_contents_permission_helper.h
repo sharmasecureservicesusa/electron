@@ -2,13 +2,17 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_WEB_CONTENTS_PERMISSION_HELPER_H_
-#define SHELL_BROWSER_WEB_CONTENTS_PERMISSION_HELPER_H_
+#ifndef ELECTRON_SHELL_BROWSER_WEB_CONTENTS_PERMISSION_HELPER_H_
+#define ELECTRON_SHELL_BROWSER_WEB_CONTENTS_PERMISSION_HELPER_H_
 
+#include <optional>
+
+#include "base/memory/raw_ptr.h"
+#include "base/values.h"
 #include "content/public/browser/media_stream_request.h"
-#include "content/public/browser/permission_type.h"
 #include "content/public/browser/web_contents_user_data.h"
-#include "third_party/blink/public/common/mediastream/media_stream_request.h"
+#include "shell/common/electron_permission_type.h"
+#include "url/origin.h"
 
 namespace electron {
 
@@ -18,48 +22,76 @@ class WebContentsPermissionHelper
  public:
   ~WebContentsPermissionHelper() override;
 
-  enum class PermissionType {
-    POINTER_LOCK = static_cast<int>(content::PermissionType::NUM) + 1,
-    FULLSCREEN,
-    OPEN_EXTERNAL,
-    SERIAL
-  };
+  // disable copy
+  WebContentsPermissionHelper(const WebContentsPermissionHelper&) = delete;
+  WebContentsPermissionHelper& operator=(const WebContentsPermissionHelper&) =
+      delete;
 
   // Asynchronous Requests
-  void RequestFullscreenPermission(base::OnceCallback<void(bool)> callback);
+  void RequestFullscreenPermission(content::RenderFrameHost* requesting_frame,
+                                   base::OnceCallback<void(bool)> callback);
   void RequestMediaAccessPermission(const content::MediaStreamRequest& request,
                                     content::MediaResponseCallback callback);
+  void RequestPointerLockPermission(
+      bool user_gesture,
+      bool last_unlocked_by_target,
+      base::OnceCallback<void(content::WebContents*, bool, bool, bool)>
+          callback);
+  void RequestKeyboardLockPermission(
+      bool esc_key_locked,
+      base::OnceCallback<void(content::WebContents*, bool, bool)> callback);
   void RequestWebNotificationPermission(
+      content::RenderFrameHost* requesting_frame,
       base::OnceCallback<void(bool)> callback);
-  void RequestPointerLockPermission(bool user_gesture);
-  void RequestOpenExternalPermission(base::OnceCallback<void(bool)> callback,
-                                     bool user_gesture,
-                                     const GURL& url);
+  // Identity to report for an external protocol launch when the initiating
+  // document no longer exists: its origin (or, failing that, the origin
+  // content holds responsible) and whether it was a main frame.
+  struct ExternalProtocolRequester {
+    ExternalProtocolRequester(const url::Origin& origin, bool is_main_frame)
+        : origin(origin), is_main_frame(is_main_frame) {}
+    url::Origin origin;
+    bool is_main_frame;
+  };
+
+  // |requesting_frame| is the initiator document's frame, or the navigating
+  // WebContents' main frame if that document is gone or the browser started
+  // the navigation. With |requester| set, the request is reported with that
+  // origin and main-frame-ness instead of |requesting_frame|'s.
+  void RequestOpenExternalPermission(
+      content::RenderFrameHost* requesting_frame,
+      base::OnceCallback<void(bool)> callback,
+      bool user_gesture,
+      const GURL& url,
+      const std::optional<ExternalProtocolRequester>& requester = std::nullopt);
 
   // Synchronous Checks
-  bool CheckMediaAccessPermission(const GURL& security_origin,
+  bool CheckMediaAccessPermission(content::RenderFrameHost* requesting_frame,
+                                  const url::Origin& security_origin,
                                   blink::mojom::MediaStreamType type) const;
-  bool CheckSerialAccessPermission(const url::Origin& embedding_origin) const;
+  bool CheckSerialAccessPermission(
+      content::RenderFrameHost* requesting_frame) const;
 
  private:
   explicit WebContentsPermissionHelper(content::WebContents* web_contents);
   friend class content::WebContentsUserData<WebContentsPermissionHelper>;
 
-  void RequestPermission(content::PermissionType permission,
+  void RequestPermission(content::RenderFrameHost* requesting_frame,
+                         PermissionType permission,
                          base::OnceCallback<void(bool)> callback,
                          bool user_gesture = false,
-                         const base::DictionaryValue* details = nullptr);
+                         base::DictValue details = {});
 
-  bool CheckPermission(content::PermissionType permission,
-                       const base::DictionaryValue* details) const;
+  bool CheckPermission(content::RenderFrameHost* requesting_frame,
+                       PermissionType permission,
+                       base::DictValue details) const;
 
-  content::WebContents* web_contents_;
+  // TODO(clavin): refactor to use the WebContents provided by the
+  // WebContentsUserData base class instead of storing a duplicate ref
+  raw_ptr<content::WebContents> web_contents_;
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
-
-  DISALLOW_COPY_AND_ASSIGN(WebContentsPermissionHelper);
 };
 
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_WEB_CONTENTS_PERMISSION_HELPER_H_
+#endif  // ELECTRON_SHELL_BROWSER_WEB_CONTENTS_PERMISSION_HELPER_H_

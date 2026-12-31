@@ -2,12 +2,12 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_MAC_IN_APP_PURCHASE_H_
-#define SHELL_BROWSER_MAC_IN_APP_PURCHASE_H_
+#ifndef ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_H_
+#define ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_H_
 
 #include <string>
 
-#include "base/callback.h"
+#include "base/functional/callback_forward.h"
 
 namespace in_app_purchase {
 
@@ -29,8 +29,9 @@ std::string GetReceiptURL();
 
 void PurchaseProduct(const std::string& productID,
                      int quantity,
+                     const std::string& username,
                      InAppPurchaseCallback callback);
 
 }  // namespace in_app_purchase
 
-#endif  // SHELL_BROWSER_MAC_IN_APP_PURCHASE_H_
+#endif  // ELECTRON_SHELL_BROWSER_MAC_IN_APP_PURCHASE_H_

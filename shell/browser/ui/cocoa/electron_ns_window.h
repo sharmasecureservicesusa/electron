@@ -2,12 +2,11 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_UI_COCOA_ELECTRON_NS_WINDOW_H_
-#define SHELL_BROWSER_UI_COCOA_ELECTRON_NS_WINDOW_H_
+#ifndef ELECTRON_SHELL_BROWSER_UI_COCOA_ELECTRON_NS_WINDOW_H_
+#define ELECTRON_SHELL_BROWSER_UI_COCOA_ELECTRON_NS_WINDOW_H_
 
+#include "base/memory/raw_ptr.h"
 #include "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
-#include "shell/browser/ui/cocoa/event_dispatching_window.h"
-#include "ui/views/widget/native_widget_mac.h"
 
 namespace electron {
 
@@ -16,34 +15,35 @@ class NativeWindowMac;
 // Prevents window from resizing during the scope.
 class ScopedDisableResize {
  public:
-  ScopedDisableResize() { disable_resize_ = true; }
-  ~ScopedDisableResize() { disable_resize_ = false; }
+  ScopedDisableResize() { disable_resize_++; }
+  ~ScopedDisableResize() { disable_resize_--; }
 
-  static bool IsResizeDisabled() { return disable_resize_; }
+  // True if there are 1+ nested ScopedDisableResize objects in the scope
+  static bool IsResizeDisabled() { return disable_resize_ > 0; }
 
  private:
-  static bool disable_resize_;
+  static int disable_resize_;
 };
 
 }  // namespace electron
 
 @interface ElectronNSWindow : NativeWidgetMacNSWindow {
  @private
-  electron::NativeWindowMac* shell_;
+  raw_ptr<electron::NativeWindowMac> shell_;
 }
 @property BOOL acceptsFirstMouse;
 @property BOOL enableLargerThanScreen;
 @property BOOL disableAutoHideCursor;
 @property BOOL disableKeyOrMainWindow;
-@property(nonatomic, retain) NSView* vibrantView;
-@property(nonatomic, retain) NSImage* cornerMask;
+@property(nonatomic, retain) NSVisualEffectView* vibrantView;
 - (id)initWithShell:(electron::NativeWindowMac*)shell
           styleMask:(NSUInteger)styleMask;
+- (void)cleanup;
 - (electron::NativeWindowMac*)shell;
 - (id)accessibilityFocusedUIElement;
 - (NSRect)originalContentRectForFrameRect:(NSRect)frameRect;
-- (void)toggleFullScreenMode:(id)sender;
-- (NSImage*)_cornerMask;
+- (BOOL)toggleFullScreenMode:(id)sender;
+- (void)disableHeadlessMode;
 @end
 
-#endif  // SHELL_BROWSER_UI_COCOA_ELECTRON_NS_WINDOW_H_
+#endif  // ELECTRON_SHELL_BROWSER_UI_COCOA_ELECTRON_NS_WINDOW_H_

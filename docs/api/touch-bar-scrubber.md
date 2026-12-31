@@ -1,8 +1,16 @@
 ## Class: TouchBarScrubber
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8910
+```
+-->
+
 > Create a scrubber (a scrollable selector)
 
-Process: [Main](../glossary.md#main-process)
+Process: [Main](../glossary.md#main-process)<br />
+_This class is not exported from the `'electron'` module. It is only available as a return value of other methods in the Electron API._
 
 ### `new TouchBarScrubber(options)`
 
@@ -12,11 +20,11 @@ Process: [Main](../glossary.md#main-process)
     * `selectedIndex` Integer - The index of the item the user selected.
   * `highlight` Function (optional) - Called when the user taps any item.
     * `highlightedIndex` Integer - The index of the item the user touched.
-  * `selectedStyle` String (optional) - Selected item style. Can be `background`, `outline` or `none`. Defaults to `none`.
-  * `overlayStyle` String (optional) - Selected overlay item style. Can be `background`, `outline` or `none`. Defaults to `none`.
-  * `showArrowButtons` Boolean (optional) - Defaults to `false`.
-  * `mode` String (optional) - Can be `fixed` or `free`. The default is `free`.
-  * `continuous` Boolean (optional) - Defaults to `true`.
+  * `selectedStyle` string (optional) - Selected item style. Can be `background`, `outline` or `none`. Defaults to `none`.
+  * `overlayStyle` string (optional) - Selected overlay item style. Can be `background`, `outline` or `none`. Defaults to `none`.
+  * `showArrowButtons` boolean (optional) - Whether to show arrow buttons. Defaults to `false` and is only shown if `items` is non-empty.
+  * `mode` string (optional) - Can be `fixed` or `free`. The default is `free`.
+  * `continuous` boolean (optional) - Defaults to `true`.
 
 ### Instance Properties
 
@@ -24,12 +32,26 @@ The following properties are available on instances of `TouchBarScrubber`:
 
 #### `touchBarScrubber.items`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8910
+```
+-->
+
 A `ScrubberItem[]` array representing the items in this scrubber. Updating this value immediately
 updates the control in the touch bar. Updating deep properties inside this array **does not update the touch bar**.
 
 #### `touchBarScrubber.selectedStyle`
 
-A `String` representing the style that selected items in the scrubber should have. Updating this value immediately
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8910
+```
+-->
+
+A `string` representing the style that selected items in the scrubber should have. Updating this value immediately
 updates the control in the touch bar. Possible values:
 
 * `background` - Maps to `[NSScrubberSelectionStyle roundedBackgroundStyle]`.
@@ -38,7 +60,14 @@ updates the control in the touch bar. Possible values:
 
 #### `touchBarScrubber.overlayStyle`
 
-A `String` representing the style that selected items in the scrubber should have. This style is overlayed on top
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8910
+```
+-->
+
+A `string` representing the style that selected items in the scrubber should have. This style is overlaid on top
 of the scrubber item instead of being placed behind it. Updating this value immediately updates the control in the
 touch bar. Possible values:
 
@@ -48,12 +77,26 @@ touch bar. Possible values:
 
 #### `touchBarScrubber.showArrowButtons`
 
-A `Boolean` representing whether to show the left / right selection arrows in this scrubber. Updating this value
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8910
+```
+-->
+
+A `boolean` representing whether to show the left / right selection arrows in this scrubber. Updating this value
 immediately updates the control in the touch bar.
 
 #### `touchBarScrubber.mode`
 
-A `String` representing the mode of this scrubber. Updating this value immediately
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8910
+```
+-->
+
+A `string` representing the mode of this scrubber. Updating this value immediately
 updates the control in the touch bar. Possible values:
 
 * `fixed` - Maps to `NSScrubberModeFixed`.
@@ -61,5 +104,12 @@ updates the control in the touch bar. Possible values:
 
 #### `touchBarScrubber.continuous`
 
-A `Boolean` representing whether this scrubber is continuous or not. Updating this value immediately
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8910
+```
+-->
+
+A `boolean` representing whether this scrubber is continuous or not. Updating this value immediately
 updates the control in the touch bar.

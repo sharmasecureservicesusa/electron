@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Charles Kerr <charles@charleskerr.com>
+Date: Mon, 14 Apr 2025 11:34:25 -0500
+Subject: chore: "grandfather in" Electron Views and Delegates
+
+6441736: Block further usage of WidgetDelegateView. | https://chromium-review.googlesource.com/c/chromium/src/+/6441736
+
+6442265: Add a PassKey for std::make_unique<WidgetDelegateView>(). | https://chromium-review.googlesource.com/c/chromium/src/+/6442265
+
+6448510: Lock further access to View::set_owned_by_client(). | https://chromium-review.googlesource.com/c/chromium/src/+/6448510
+
+diff --git a/ui/views/view.h b/ui/views/view.h
+index 670031752683c8c8dfdb7273a6bf114a15b956f1..155d6b75d6720a8d0ff94ed4edc87638160fde44 100644
+--- a/ui/views/view.h
++++ b/ui/views/view.h
+@@ -77,6 +77,17 @@ namespace ash {
+ class ArcNotificationContentView;
+ }  // namespace ash
+ 
++namespace electron {
++class DevToolsWindowDelegate;
++class RootView;
++class RootViewMac;
++}
++
++namespace electron::api {
++class ImageView;
++class View;
++}
++
+ namespace exo {
+ class ShellSurfaceBase;
+ }
+@@ -284,6 +295,12 @@ class VIEWS_EXPORT View : public ui::LayerDelegate,
+  public:
+   class OwnedByClientPassKey {
+    private:
++    // TODO(ckerr) can this list be shortened?
++    friend class electron::DevToolsWindowDelegate;
++    friend class electron::RootView;
++    friend class electron::RootViewMac;
++    friend class electron::api::ImageView;
++    friend class electron::api::View;
+     // DO NOT ADD TO THIS LIST!
+     // These existing cases are "grandfathered in", but there shouldn't be more.
+     // See comments atop class.
+diff --git a/ui/views/widget/widget_delegate.h b/ui/views/widget/widget_delegate.h
+index 833883b102e54a27bd0a32fe39885c9df336c76c..1219ef943c4cf22f290aaa77af7517033b0e1179 100644
+--- a/ui/views/widget/widget_delegate.h
++++ b/ui/views/widget/widget_delegate.h
+@@ -161,6 +161,12 @@ namespace crostini {
+ class AppRestartDialog;
+ }
+ 
++namespace electron {
++class AutofillPopupView;
++class DevToolsWindowDelegate;
++class NativeWindowMac;
++}
++
+ namespace exo {
+ class ShellSurfaceBase;
+ }
+@@ -254,6 +260,7 @@ class VIEWS_EXPORT WidgetDelegate {
+ 
+   class OwnedByWidgetPassKey {
+    private:
++    friend class electron::DevToolsWindowDelegate;
+     // DO NOT ADD TO THIS LIST!
+     // These existing cases are "grandfathered in", but there shouldn't be more.
+     // See comments atop `SetOwnedByWidget()`.
+@@ -336,6 +343,7 @@ class VIEWS_EXPORT WidgetDelegate {
+   };
+   class RegisterDeleteCallbackPassKey {
+    private:
++    friend class electron::NativeWindowMac;
+     // DO NOT ADD TO THIS LIST!
+     // These existing cases are "grandfathered in", but there shouldn't be more.
+     // See comments atop `RegisterDeleteDelegateCallback()`.
+@@ -899,6 +907,7 @@ class VIEWS_EXPORT WidgetDelegateView : public WidgetDelegate, public View {
+   const View* AsView(AsViewPassKey) const override;
+ 
+  private:
++  friend class electron::AutofillPopupView;
+   // DO NOT ADD TO THIS LIST!
+   // These existing cases are "grandfathered in", but there shouldn't be more.
+   // See comments atop class.

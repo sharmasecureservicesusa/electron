@@ -4,13 +4,18 @@
 
 #include "shell/browser/child_web_contents_tracker.h"
 
+#include "content/public/browser/web_contents_user_data.h"
+#include "services/network/public/cpp/resource_request_body.h"
+#include "url/gurl.h"
+
 namespace electron {
 
 ChildWebContentsTracker::ChildWebContentsTracker(
-    content::WebContents* web_contents) {}
+    content::WebContents* web_contents)
+    : content::WebContentsUserData<ChildWebContentsTracker>(*web_contents) {}
 
-ChildWebContentsTracker::~ChildWebContentsTracker() {}
+ChildWebContentsTracker::~ChildWebContentsTracker() = default;
 
-WEB_CONTENTS_USER_DATA_KEY_IMPL(ChildWebContentsTracker)
+WEB_CONTENTS_USER_DATA_KEY_IMPL(ChildWebContentsTracker);
 
 }  // namespace electron

@@ -1,0 +1,221 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cezary Kulakowski <cezary@openfin.co>
+Date: Mon, 22 Jul 2024 16:23:13 +0200
+Subject: fix: adjust headless mode handling in native widget
+
+We need this method as we create window in headless mode and we
+switch it back to normal mode only after inital paint is done in
+order to get some events like WebContents.beginFrameSubscription.
+If we don't set `is_headless_` to false then some child windows
+e.g. autofill popups will be created in headless mode leading to
+ui problems (like dissapearing popup during typing in html's
+input list).
+
+We also need to ensure that an initial paint is scheduled when
+the compositor is unsuspended in headles mode.
+
+Additionally, this patch reverts
+https://chromium-review.googlesource.com/c/chromium/src/+/6936895
+as we depend on the removed functionality in this patch.
+
+2026-02-06: Partial revert of the following patch to prevent
+additional headless changes from breaking macOS window behavior.
+https://chromium-review.googlesource.com/c/chromium/src/+/7487666
+
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+index 3b4a5543d40b822a0d4291549a2a20b94f3281aa..497fe0c15e5efec5c8d1808121873e68826ee39b 100644
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -266,6 +266,7 @@ @implementation NativeWidgetMacNSWindow {
+   BOOL _isEnforcingNeverMadeVisible;
+   BOOL _activationIndependence;
+   BOOL _isTooltip;
++  BOOL _isHeadless;
+   BOOL _isShufflingForOrdering;
+   BOOL _miniaturizationInProgress;
+   BOOL _inSetFrameFromAdjustment;
+@@ -275,6 +276,7 @@ @implementation NativeWidgetMacNSWindow {
+ @synthesize bridgedNativeWidgetId = _bridgedNativeWidgetId;
+ @synthesize bridge = _bridge;
+ @synthesize isTooltip = _isTooltip;
++@synthesize isHeadless = _isHeadless;
+ @synthesize isShufflingForOrdering = _isShufflingForOrdering;
+ @synthesize preventKeyWindow = _preventKeyWindow;
+ @synthesize childWindowAddedHandler = _childWindowAddedHandler;
+@@ -300,23 +302,6 @@ - (instancetype)initWithContentRect:(NSRect)contentRect
+   return self;
+ }
+ 
+-- (BOOL)isHeadless {
+-  return _headless_info != nullptr;
+-}
+-
+-- (void)setIsHeadless:(BOOL)isHeadless {
+-  // NativeWidgetMacNSWindowHeadlessInfo constructor overrides certain NSWindow
+-  // methods in order to implement headless mode behavior. This affects all
+-  // NativeWidgetMacNSWindow instances, however, the overrides will fallback to
+-  // the original implementations if there is no headless info associated with
+-  // the window.
+-  if (isHeadless) {
+-    _headless_info = std::make_unique<NativeWidgetMacNSWindowHeadlessInfo>();
+-  } else {
+-    _headless_info.reset();
+-  }
+-}
+-
+ - (NativeWidgetMacNSWindowHeadlessInfo*)headlessInfo {
+   return _headless_info.get();
+ }
+diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+index e9a179f84306e5c66bcf51b046155e3bae48c5f6..d2c45f6a6a452e442ac94e5c461e44505fd1fcf2 100644
+--- a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
++++ b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+@@ -633,7 +633,7 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+   is_translucent_window_ = params->is_translucent;
+   pending_restoration_data_ = params->state_restoration_data.Clone();
+ 
+-  if (display::Screen::Get()->IsHeadless()) {
++  if (params->is_headless_mode_window) {
+     [window_ setIsHeadless:YES];
+   }
+ 
+diff --git a/components/remote_cocoa/common/native_widget_ns_window.mojom b/components/remote_cocoa/common/native_widget_ns_window.mojom
+index 55a611854ad7fe43978b019eebc4a15ac6c03491..4243c00b5452c7dfae45d01d68b17313f9b04cec 100644
+--- a/components/remote_cocoa/common/native_widget_ns_window.mojom
++++ b/components/remote_cocoa/common/native_widget_ns_window.mojom
+@@ -98,6 +98,9 @@ struct NativeWidgetNSWindowInitParams {
+   // default for NSWindows with NSWindowStyleMaskBorderless).
+   bool force_into_collection_cycle;
+ 
++  // If true, the window was created in headless mode.
++  bool is_headless_mode_window;
++
+   // Optional data to restore as the window's UI state.
+   StateRestorationData? state_restoration_data;
+ 
+diff --git a/ui/views/cocoa/native_widget_mac_ns_window_host.h b/ui/views/cocoa/native_widget_mac_ns_window_host.h
+index be83c9634176224a98eb1d93a84766722a106c13..321d66a4b85c0f8657edd98890bcdd0e85eb0924 100644
+--- a/ui/views/cocoa/native_widget_mac_ns_window_host.h
++++ b/ui/views/cocoa/native_widget_mac_ns_window_host.h
+@@ -611,6 +611,7 @@ class VIEWS_EXPORT NativeWidgetMacNSWindowHost
+   bool is_miniaturized_ = false;
+   bool is_window_key_ = false;
+   bool is_mouse_capture_active_ = false;
++  bool is_headless_mode_window_ = false;
+   bool is_zoomed_ = false;
+   bool is_visible_on_all_workspaces_ = false;
+   gfx::Rect window_bounds_before_fullscreen_;
+diff --git a/ui/views/cocoa/native_widget_mac_ns_window_host.mm b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
+index abaca15f260b5c6b7f9d1788ab9a6af0556ee0f0..8d635956bf28b961b6e690cd0c924ca36c524feb 100644
+--- a/ui/views/cocoa/native_widget_mac_ns_window_host.mm
++++ b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
+@@ -492,6 +492,7 @@ void HandleAccelerator(const ui::Accelerator& accelerator,
+   if (!is_tooltip) {
+     tooltip_manager_ = std::make_unique<TooltipManagerMac>(GetNSWindowMojo());
+   }
++  is_headless_mode_window_ = params.ShouldInitAsHeadless();
+ 
+   if (params.workspace.length()) {
+     if (std::optional<std::vector<uint8_t>> restoration_data =
+@@ -509,6 +510,7 @@ void HandleAccelerator(const ui::Accelerator& accelerator,
+     window_params->modal_type = widget->widget_delegate()->GetModalType();
+     window_params->is_translucent =
+         params.opacity == Widget::InitParams::WindowOpacity::kTranslucent;
++    window_params->is_headless_mode_window = is_headless_mode_window_;
+     window_params->is_tooltip = is_tooltip;
+ 
+     // macOS likes to put shadows on most things. However, frameless windows
+@@ -732,10 +734,11 @@ void HandleAccelerator(const ui::Accelerator& accelerator,
+   // case it will never become visible but we want its compositor to produce
+   // frames for screenshooting and screencasting.
+   UpdateCompositorProperties();
+-  layer()->SetVisible(is_visible_ || video_capture_count_ > 0);
+-  if (is_visible_ || display::Screen::Get()->IsHeadless() ||
+-      video_capture_count_ > 0) {
++  layer()->SetVisible(is_visible_ || is_headless_mode_window_ ||
++                      video_capture_count_ > 0);
++  if (is_visible_ || is_headless_mode_window_ || video_capture_count_ > 0) {
+     compositor_->Unsuspend();
++    layer()->SchedulePaint(layer()->bounds());
+   }
+ 
+   // Register the CGWindowID (used to identify this window for video capture)
+diff --git a/ui/views/widget/widget.cc b/ui/views/widget/widget.cc
+index e25843c7a44fe5a5813d0fc9e3de35bf5a0e9607..045319a90feaf0148a6c7ba09fe3ae710e0de0cd 100644
+--- a/ui/views/widget/widget.cc
++++ b/ui/views/widget/widget.cc
+@@ -300,6 +300,18 @@ ui::ZOrderLevel Widget::InitParams::EffectiveZOrderLevel() const {
+   }
+ }
+ 
++bool Widget::InitParams::ShouldInitAsHeadless() const {
++  if (headless_mode) {
++    return true;
++  }
++
++  if (Widget* top_level_widget = GetTopLevelWidgetForNativeView(parent)) {
++    return top_level_widget->is_headless();
++  }
++
++  return false;
++}
++
+ void Widget::InitParams::SetParent(Widget* parent_widget) {
+   SetParent(parent_widget->GetNativeView());
+ }
+@@ -574,6 +586,7 @@ void Widget::Init(InitParams params) {
+ 
+   params.child |= (params.type == InitParams::TYPE_CONTROL);
+   is_top_level_ = !params.child;
++  is_headless_ = params.ShouldInitAsHeadless();
+   is_autosized_ = params.autosize;
+ 
+   if (params.opacity == views::Widget::InitParams::WindowOpacity::kInferred &&
+diff --git a/ui/views/widget/widget.h b/ui/views/widget/widget.h
+index 0b9c6f6422c538affe6d79b3163e0dc122a638d8..0ce21aa7baf54ecc05b79ceef66362ba96a1d378 100644
+--- a/ui/views/widget/widget.h
++++ b/ui/views/widget/widget.h
+@@ -328,6 +328,11 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
+     // case where |activatable| is |kDefault|.
+     bool CanActivate() const;
+ 
++    // Returns whether the widget should be initialized as headless by checking
++    // if |headless_mode| or the associated top level widget's |is_headless_|
++    // are set.
++    bool ShouldInitAsHeadless() const;
++
+     // Returns the z-order level, based on the overriding |z_order| but also
+     // taking into account special levels due to |type|.
+     ui::ZOrderLevel EffectiveZOrderLevel() const;
+@@ -510,6 +515,9 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
+     std::string startup_id;
+ #endif  // BUILDFLAG(IS_LINUX)
+ 
++    // If set, the widget was created in headless mode.
++    bool headless_mode = false;
++
+     // If set, the window size will follow the content preferred size.
+     bool autosize = false;
+ 
+@@ -1321,6 +1329,11 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
+   // with it. TYPE_CONTROL and TYPE_TOOLTIP is not considered top level.
+   bool is_top_level() const { return is_top_level_; }
+ 
++  // True if widget was created in headless mode.
++  bool is_headless() const { return is_headless_; }
++
++  void DisableHeadlessMode() { is_headless_ = false; }
++
+   // True if the window size will follow the content preferred size.
+   bool is_autosized() const { return is_autosized_; }
+ 
+@@ -1862,6 +1875,9 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
+   // If true, the mouse is currently down.
+   bool is_mouse_button_pressed_ = false;
+ 
++  // If set, the widget was created in headless mode.
++  bool is_headless_ = false;
++
+   // If set, the window size will follow the content preferred size.
+   bool is_autosized_ = false;
+ 

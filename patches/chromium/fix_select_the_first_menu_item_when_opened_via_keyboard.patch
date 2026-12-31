@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Samuel Attard <marshallofsound@electronjs.org>
+Date: Mon, 26 Jun 2023 00:50:45 -0700
+Subject: fix: select the first menu item when opened via keyboard
+
+When a views context menu is opened with sourceType 'keyboard'
+(Menu.popup), select its first item so screen readers announce it and arrow
+keys work immediately. Upstream does this on Windows through
+PlatformStyle::kAutoSelectFirstMenuItemFromKeyboard
+(https://chromium-review.googlesource.com/c/chromium/src/+/5868220); this
+covers the other views platforms.
+
+diff --git a/ui/views/controls/menu/menu_controller.cc b/ui/views/controls/menu/menu_controller.cc
+index 3ef9b72daf397ac2efa8244d02b02bf788fbdc05..63eeda4956c985791453ac8efadf8e06a767199c 100644
+--- a/ui/views/controls/menu/menu_controller.cc
++++ b/ui/views/controls/menu/menu_controller.cc
+@@ -1019,6 +1019,22 @@ void MenuController::Run(Widget* parent,
+     SetSelection(root, SELECTION_OPEN_SUBMENU | SELECTION_UPDATE_IMMEDIATELY);
+   }
+ 
++#if !BUILDFLAG(IS_WIN)
++  // Windows does this through kAutoSelectFirstMenuItemFromKeyboard above.
++  if (source_type == ui::mojom::MenuSourceType::kKeyboard &&
++      (menu_type == MenuType::kContextMenu ||
++       menu_type == MenuType::kMenuItemContextMenu) &&
++      root->HasSubmenu()) {
++    // For context menus opened via the keyboard we select the first item by
++    // default to match accessibility expectations
++    MenuItemView* first_item =
++        FindInitialSelectableMenuItem(root, INCREMENT_SELECTION_DOWN);
++    if (first_item) {
++      SetSelection(first_item, SELECTION_UPDATE_IMMEDIATELY);
++    }
++  }
++#endif
++
+   if (for_drop_) {
+     if (!is_nested_drag) {
+       // Start the timer to hide the menu. This is needed as we get no
+@@ -3430,18 +3446,15 @@ void MenuController::OpenMenuImpl(MenuItemView* item, bool show) {
+       submenu_focus_manager_observations_.AddObservation(focus_manager);
+     }
+ 
+-    // Figure out if the mouse is under the menu; if so, remember the mouse
+-    // location so we can ignore the first mouse move event(s) with that
+-    // location. We do this after `ShowAt` because `ConvertFromScreen` doesn't
+-    // work correctly if the widget isn't shown.
++    // Remember the mouse location so we can ignore the first mouse move
++    // event(s) with that location. We do this after `ShowAt` because
++    // `ConvertFromScreen` doesn't work correctly if the widget isn't shown.
+     if (item->GetSubmenu()->GetWidget()) {
+       const gfx::Point mouse_pos = ConvertFromScreen(
+-          *item->submenu_, display::Screen::Get()->GetCursorScreenPoint());
+-      MenuPart part_under_mouse = GetMenuPart(item->submenu_.get(), mouse_pos);
+-      if (part_under_mouse.type != MenuPartType::kNone) {
+-        menu_open_mouse_loc_ =
+-            GetLocationInRootMenu(*item->submenu_, mouse_pos);
+-      }
++          *item->submenu_,
++          display::Screen::Get()->GetCursorScreenPoint());
++      menu_open_mouse_loc_ =
++          GetLocationInRootMenu(*item->submenu_, mouse_pos);
+     }
+ 
+     item->GetSubmenu()->GetWidget()->SetNativeWindowProperty(

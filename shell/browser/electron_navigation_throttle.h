@@ -2,8 +2,8 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_ELECTRON_NAVIGATION_THROTTLE_H_
-#define SHELL_BROWSER_ELECTRON_NAVIGATION_THROTTLE_H_
+#ifndef ELECTRON_SHELL_BROWSER_ELECTRON_NAVIGATION_THROTTLE_H_
+#define ELECTRON_SHELL_BROWSER_ELECTRON_NAVIGATION_THROTTLE_H_
 
 #include "content/public/browser/navigation_throttle.h"
 
@@ -11,20 +11,23 @@ namespace electron {
 
 class ElectronNavigationThrottle : public content::NavigationThrottle {
  public:
-  explicit ElectronNavigationThrottle(content::NavigationHandle* handle);
+  explicit ElectronNavigationThrottle(
+      content::NavigationThrottleRegistry& registry);
   ~ElectronNavigationThrottle() override;
 
-  ElectronNavigationThrottle::ThrottleCheckResult WillStartRequest() override;
+  // disable copy
+  ElectronNavigationThrottle(const ElectronNavigationThrottle&) = delete;
+  ElectronNavigationThrottle& operator=(const ElectronNavigationThrottle&) =
+      delete;
 
+  // content::NavigationThrottle
+  ElectronNavigationThrottle::ThrottleCheckResult WillStartRequest() override;
   ElectronNavigationThrottle::ThrottleCheckResult WillRedirectRequest()
       override;
 
   const char* GetNameForLogging() override;
-
- private:
-  DISALLOW_COPY_AND_ASSIGN(ElectronNavigationThrottle);
 };
 
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_ELECTRON_NAVIGATION_THROTTLE_H_
+#endif  // ELECTRON_SHELL_BROWSER_ELECTRON_NAVIGATION_THROTTLE_H_

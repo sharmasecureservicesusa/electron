@@ -2,14 +2,11 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_AUTO_UPDATER_H_
-#define SHELL_BROWSER_AUTO_UPDATER_H_
+#ifndef ELECTRON_SHELL_BROWSER_AUTO_UPDATER_H_
+#define ELECTRON_SHELL_BROWSER_AUTO_UPDATER_H_
 
 #include <map>
 #include <string>
-
-#include "base/macros.h"
-#include "build/build_config.h"
 
 namespace base {
 class Time;
@@ -24,9 +21,9 @@ namespace auto_updater {
 class Delegate {
  public:
   // An error happened.
-  virtual void OnError(const std::string& error) {}
+  virtual void OnError(const std::string& message) {}
 
-  virtual void OnError(const std::string& error,
+  virtual void OnError(const std::string& message,
                        const int code,
                        const std::string& domain) {}
 
@@ -46,18 +43,24 @@ class Delegate {
                                   const std::string& update_url) {}
 
  protected:
-  virtual ~Delegate() {}
+  virtual ~Delegate() = default;
 };
 
 class AutoUpdater {
  public:
   typedef std::map<std::string, std::string> HeaderMap;
 
+  AutoUpdater() = delete;
+
+  // disable copy
+  AutoUpdater(const AutoUpdater&) = delete;
+  AutoUpdater& operator=(const AutoUpdater&) = delete;
+
   // Gets/Sets the delegate.
   static Delegate* GetDelegate();
   static void SetDelegate(Delegate* delegate);
 
-  static std::string GetFeedURL();
+  static std::string& GetFeedURL();
   // FIXME(zcbenz): We should not do V8 in this file, this method should only
   // accept C++ struct as parameter, and atom_api_auto_updater.cc is responsible
   // for parsing the parameter from JavaScript.
@@ -65,12 +68,13 @@ class AutoUpdater {
   static void CheckForUpdates();
   static void QuitAndInstall();
 
+  static bool IsVersionAllowedForUpdate(const std::string& current_version,
+                                        const std::string& target_version);
+
  private:
   static Delegate* delegate_;
-
-  DISALLOW_IMPLICIT_CONSTRUCTORS(AutoUpdater);
 };
 
 }  // namespace auto_updater
 
-#endif  // SHELL_BROWSER_AUTO_UPDATER_H_
+#endif  // ELECTRON_SHELL_BROWSER_AUTO_UPDATER_H_

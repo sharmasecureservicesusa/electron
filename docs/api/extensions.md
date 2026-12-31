@@ -1,13 +1,13 @@
 # Chrome Extension Support
 
-Electron supports a subset of the [Chrome Extensions
-API][chrome-extensions-api-index], primarily to support DevTools extensions and
-Chromium-internal extensions, but it also happens to support some other
-extension capabilities.
+Electron supports a subset of the [Chrome Extensions API][chrome-extensions-api-index],
+primarily to support DevTools extensions and Chromium-internal extensions,
+but it also happens to support some other extension capabilities.
 
 [chrome-extensions-api-index]: https://developer.chrome.com/extensions/api_index
 
-> **Note:** Electron does not support arbitrary Chrome extensions from the
+> [!NOTE]
+> Electron does not support arbitrary Chrome extensions from the
 > store, and it is a **non-goal** of the Electron project to be perfectly
 > compatible with Chrome's implementation of Extensions.
 
@@ -15,12 +15,12 @@ extension capabilities.
 
 Electron only supports loading unpacked extensions (i.e., `.crx` files do not
 work). Extensions are installed per-`session`. To load an extension, call
-[`ses.loadExtension`](session.md#sesloadextensionpath):
+[`ses.extensions.loadExtension`](extensions-api.md#extensionsloadextensionpath-options):
 
 ```js
 const { session } = require('electron')
 
-session.loadExtension('path/to/unpacked/extension').then(({ id }) => {
+session.defaultSession.loadExtension('path/to/unpacked/extension').then(({ id }) => {
   // ...
 })
 ```
@@ -40,19 +40,70 @@ We support the following extensions APIs, with some caveats. Other APIs may
 additionally be supported, but support for any APIs not listed here is
 provisional and may be removed.
 
+### Supported Manifest Keys
+
+- `name`
+- `version`
+- `author`
+- `permissions`
+- `content_scripts`
+- `default_locale`
+- `devtools_page`
+- `short_name`
+- `host_permissions` (Manifest V3)
+- `manifest_version`
+- `background`
+- `minimum_chrome_version`
+
+See [Manifest file format](https://developer.chrome.com/docs/extensions/mv3/manifest/) for more information about the purpose of each possible key.
+
 ### `chrome.devtools.inspectedWindow`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/21814
+```
+-->
+
 All features of this API are supported.
+
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/devtools_inspectedWindow) for more information.
 
 ### `chrome.devtools.network`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/21814
+```
+-->
+
 All features of this API are supported.
+
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/devtools_network) for more information.
 
 ### `chrome.devtools.panels`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/21814
+```
+-->
+
 All features of this API are supported.
 
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/devtools_panels) for more information.
+
 ### `chrome.extension`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/21814
+```
+-->
 
 The following properties of `chrome.extension` are supported:
 
@@ -63,7 +114,44 @@ The following methods of `chrome.extension` are supported:
 - `chrome.extension.getURL`
 - `chrome.extension.getBackgroundPage`
 
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/extension) for more information.
+
+### `chrome.management`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/25098
+```
+-->
+
+The following methods of `chrome.management` are supported:
+
+- `chrome.management.getAll`
+- `chrome.management.get`
+- `chrome.management.getSelf`
+- `chrome.management.getPermissionWarningsById`
+- `chrome.management.getPermissionWarningsByManifest`
+
+The following events of `chrome.management` are supported:
+
+- `chrome.management.onEnabled`
+- `chrome.management.onDisabled`
+
+Apart from `chrome.management.getSelf` and
+`chrome.management.getPermissionWarningsByManifest`, these require the
+`management` permission.
+
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/management) for more information.
+
 ### `chrome.runtime`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/21814
+```
+-->
 
 The following properties of `chrome.runtime` are supported:
 
@@ -78,6 +166,7 @@ The following methods of `chrome.runtime` are supported:
 - `chrome.runtime.getURL`
 - `chrome.runtime.connect`
 - `chrome.runtime.sendMessage`
+- `chrome.runtime.reload`
 
 The following events of `chrome.runtime` are supported:
 
@@ -88,36 +177,94 @@ The following events of `chrome.runtime` are supported:
 - `chrome.runtime.onConnect`
 - `chrome.runtime.onMessage`
 
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/runtime) for more information.
+
+### `chrome.scripting`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/39395
+```
+-->
+
+All features of this API are supported.
+
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/scripting) for more information.
+
 ### `chrome.storage`
 
-Only `chrome.storage.local` is supported; `chrome.storage.sync` and
-`chrome.storage.managed` are not.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/21814
+```
+-->
+
+The following methods of `chrome.storage` are supported:
+
+- `chrome.storage.local`
+- `chrome.storage.sync` (partial support)
+  - stored on disk next to `chrome.storage.local` in a separate storage area
+    and subject to Chrome's `sync` quotas; data is **not** synced across
+    devices, matching Chrome with sync disabled.
+- `chrome.storage.managed` (partial support)
+  - read-only and always empty, matching Chrome when no enterprise policy is
+    set for the extension.
+
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/storage) for more information.
+
+### `chrome.system.storage`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/55612
+```
+-->
+
+All features of this API are supported.
+
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/system/storage) for more information.
 
 ### `chrome.tabs`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/21814
+```
+-->
 
 The following methods of `chrome.tabs` are supported:
 
 - `chrome.tabs.sendMessage`
+- `chrome.tabs.reload`
 - `chrome.tabs.executeScript`
+- `chrome.tabs.query` (partial support)
+  - supported properties: `url`, `title`, `audible`, `active`, `muted`.
+- `chrome.tabs.update` (partial support)
+  - supported properties: `url`, `muted`.
 
-> **Note:** In Chrome, passing `-1` as a tab ID signifies the "currently active
+> [!NOTE]
+> In Chrome, passing `-1` as a tab ID signifies the "currently active
 > tab". Since Electron has no such concept, passing `-1` as a tab ID is not
 > supported and will raise an error.
 
-### `chrome.management`
-
-The following methods of `chrome.management` are supported:
-
-- `chrome.management.getAll`
-- `chrome.management.get`
-- `chrome.management.getSelf`
-- `chrome.management.getPermissionWarningsById`
-- `chrome.management.getPermissionWarningsByManifest`
-- `chrome.management.onEnabled`
-- `chrome.management.onDisabled`
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/tabs) for more information.
 
 ### `chrome.webRequest`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/22655
+```
+-->
+
 All features of this API are supported.
 
-> **NOTE:** Electron's [`webRequest`](web-request.md) module takes precedence over `chrome.webRequest` if there are conflicting handlers.
+> [!NOTE]
+> Electron's [`webRequest`](web-request.md) module takes precedence over `chrome.webRequest` if there are conflicting handlers.
+
+See [official documentation](https://developer.chrome.com/docs/extensions/reference/webRequest) for more information.

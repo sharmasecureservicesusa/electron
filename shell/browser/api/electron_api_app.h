@@ -2,70 +2,81 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_API_ELECTRON_API_APP_H_
-#define SHELL_BROWSER_API_ELECTRON_API_APP_H_
+#ifndef ELECTRON_SHELL_BROWSER_API_ELECTRON_API_APP_H_
+#define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_APP_H_
 
-#include <map>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/task/cancelable_task_tracker.h"
-#include "chrome/browser/icon_manager.h"
 #include "chrome/browser/process_singleton.h"
 #include "content/public/browser/browser_child_process_observer.h"
 #include "content/public/browser/gpu_data_manager_observer.h"
 #include "content/public/browser/render_process_host.h"
-#include "gin/handle.h"
+#include "content/public/browser/scoped_accessibility_mode.h"
+#include "content/public/common/child_process_id.h"
+#include "crypto/crypto_buildflags.h"
+#include "electron/mas.h"
+#include "gin/wrappable.h"
 #include "net/base/completion_once_callback.h"
 #include "net/base/completion_repeating_callback.h"
+#include "net/base/features.h"
 #include "net/ssl/client_cert_identity.h"
-#include "shell/browser/api/process_metric.h"
 #include "shell/browser/browser.h"
 #include "shell/browser/browser_observer.h"
 #include "shell/browser/electron_browser_client.h"
 #include "shell/browser/event_emitter_mixin.h"
-#include "shell/common/gin_helper/dictionary.h"
-#include "shell/common/gin_helper/error_thrower.h"
-#include "shell/common/gin_helper/promise.h"
+#include "shell/common/gin_helper/cached_string.h"
+#include "ui/base/mojom/window_open_disposition.mojom-forward.h"
+#include "v8/include/cppgc/member.h"
+#include "v8/include/cppgc/persistent.h"
+#include "v8/include/v8-traced-handle.h"
 
-#if defined(USE_NSS_CERTS)
-#include "chrome/browser/certificate_manager_model.h"
+#if BUILDFLAG(USE_NSS_CERTS)
+#include "shell/browser/certificate_manager_model.h"
 #endif
 
 namespace base {
 class FilePath;
 }
 
+namespace gin_helper {
+class Dictionary;
+class ErrorThrower;
+}  // namespace gin_helper
+
 namespace electron {
 
-#if defined(OS_WIN)
+struct ProcessMetric;
+
+#if BUILDFLAG(IS_WIN)
 enum class JumpListResult : int;
 #endif
 
 namespace api {
 
-class App : public ElectronBrowserClient::Delegate,
-            public gin::Wrappable<App>,
-            public gin_helper::EventEmitterMixin<App>,
-            public BrowserObserver,
-            public content::GpuDataManagerObserver,
-            public content::BrowserChildProcessObserver {
- public:
-  using FileIconCallback =
-      base::RepeatingCallback<void(v8::Local<v8::Value>, const gfx::Image&)>;
+class Menu;
 
-  static gin::Handle<App> Create(v8::Isolate* isolate);
+class App final : public gin::Wrappable<App>,
+                  public ElectronBrowserClient::Delegate,
+                  public gin_helper::EventEmitterMixin<App>,
+                  private BrowserObserver,
+                  private content::GpuDataManagerObserver,
+                  private content::BrowserChildProcessObserver {
+ public:
   static App* Get();
 
   // gin::Wrappable
   static gin::WrapperInfo kWrapperInfo;
+  void Trace(cppgc::Visitor*) const override;
   gin::ObjectTemplateBuilder GetObjectTemplateBuilder(
       v8::Isolate* isolate) override;
-  const char* GetTypeName() override;
+  const gin::WrapperInfo* wrapper_info() const override;
+  const char* GetHumanReadableName() const override;
 
-#if defined(USE_NSS_CERTS)
+#if BUILDFLAG(USE_NSS_CERTS)
   void OnCertificateManagerModelCreated(
       base::Value options,
       net::CompletionOnceCallback callback,
@@ -73,14 +84,27 @@ class App : public ElectronBrowserClient::Delegate,
 #endif
 
   base::FilePath GetAppPath() const;
+
+  // Asks the app's client certificate password handler for the password to
+  // unlock |token_name|. Returns false when no handler is set.
+  bool RequestClientCertPassword(
+      const std::string& hostname,
+      const std::string& token_name,
+      bool is_retry,
+      base::OnceCallback<void(const std::string&)> callback);
   void RenderProcessReady(content::RenderProcessHost* host);
   void RenderProcessExited(content::RenderProcessHost* host);
 
-  App();
+  static bool IsPackaged();
 
- private:
+  App();
   ~App() override;
 
+  // disable copy
+  App(const App&) = delete;
+  App& operator=(const App&) = delete;
+
+ private:
   // BrowserObserver:
   void OnBeforeQuit(bool* prevent_default) override;
   void OnWillQuit(bool* prevent_default) override;
@@ -90,27 +114,27 @@ class App : public ElectronBrowserClient::Delegate,
   void OnOpenURL(const std::string& url) override;
   void OnActivate(bool has_visible_windows) override;
   void OnWillFinishLaunching() override;
-  void OnFinishLaunching(const base::DictionaryValue& launch_info) override;
+  void OnFinishLaunching(base::DictValue launch_info) override;
   void OnAccessibilitySupportChanged() override;
   void OnPreMainMessageLoopRun() override;
   void OnPreCreateThreads() override;
-#if defined(OS_MAC)
+#if BUILDFLAG(IS_MAC)
   void OnWillContinueUserActivity(bool* prevent_default,
                                   const std::string& type) override;
   void OnDidFailToContinueUserActivity(const std::string& type,
                                        const std::string& error) override;
   void OnContinueUserActivity(bool* prevent_default,
                               const std::string& type,
-                              const base::DictionaryValue& user_info) override;
-  void OnUserActivityWasContinued(
-      const std::string& type,
-      const base::DictionaryValue& user_info) override;
-  void OnUpdateUserActivityState(
-      bool* prevent_default,
-      const std::string& type,
-      const base::DictionaryValue& user_info) override;
+                              base::DictValue user_info,
+                              base::DictValue details) override;
+  void OnUserActivityWasContinued(const std::string& type,
+                                  base::DictValue user_info) override;
+  void OnUpdateUserActivityState(bool* prevent_default,
+                                 const std::string& type,
+                                 base::DictValue user_info) override;
   void OnNewWindowForTab() override;
   void OnDidBecomeActive() override;
+  void OnDidResignActive() override;
 #endif
 
   // content::ContentBrowserClient:
@@ -124,9 +148,11 @@ class App : public ElectronBrowserClient::Delegate,
       base::OnceCallback<void(content::CertificateRequestResultType)> callback)
       override;
   base::OnceClosure SelectClientCertificate(
+      content::BrowserContext* browser_context,
+      content::ChildProcessId process_id,
       content::WebContents* web_contents,
       net::SSLCertRequestInfo* cert_request_info,
-      net::ClientCertIdentityList client_certs,
+      net::ClientCertIdentityList identities,
       std::unique_ptr<content::ClientCertificateDelegate> delegate) override;
   bool CanCreateWindow(content::RenderFrameHost* opener,
                        const GURL& opener_url,
@@ -136,7 +162,7 @@ class App : public ElectronBrowserClient::Delegate,
                        const GURL& target_url,
                        const content::Referrer& referrer,
                        const std::string& frame_name,
-                       WindowOpenDisposition disposition,
+                       ui::mojom::WindowOpenDisposition disposition,
                        const blink::mojom::WindowFeatures& features,
                        const std::string& raw_features,
                        const scoped_refptr<network::ResourceRequestBody>& body,
@@ -146,11 +172,11 @@ class App : public ElectronBrowserClient::Delegate,
 
   // content::GpuDataManagerObserver:
   void OnGpuInfoUpdate() override;
-  void OnGpuProcessCrashed(base::TerminationStatus status) override;
 
   // content::BrowserChildProcessObserver:
   void BrowserChildProcessLaunchedAndConnected(
-      const content::ChildProcessData& data) override;
+      const content::ChildProcessData& data,
+      const base::Process& process) override;
   void BrowserChildProcessHostDisconnected(
       const content::ChildProcessData& data) override;
   void BrowserChildProcessCrashed(
@@ -159,22 +185,25 @@ class App : public ElectronBrowserClient::Delegate,
   void BrowserChildProcessKilled(
       const content::ChildProcessData& data,
       const content::ChildProcessTerminationInfo& info) override;
+  void BrowserChildProcessLaunchFailed(
+      const content::ChildProcessData& data,
+      const content::ChildProcessTerminationInfo& info) override;
 
  private:
-  void BrowserChildProcessCrashedOrKilled(
-      const content::ChildProcessData& data,
-      const content::ChildProcessTerminationInfo& info);
+  [[nodiscard]] static base::FilePath GetDefaultAppLogPath();
+
+  void EmitChildProcessGone(const content::ChildProcessData& data,
+                            const content::ChildProcessTerminationInfo& info);
 
   void SetAppPath(const base::FilePath& app_path);
   void ChildProcessLaunched(int process_type,
-                            int pid,
+                            content::ChildProcessId pid,
                             base::ProcessHandle handle,
                             const std::string& service_name = std::string(),
                             const std::string& name = std::string());
-  void ChildProcessDisconnected(int pid);
+  void ChildProcessDisconnected(content::ChildProcessId pid);
 
-  void SetAppLogsPath(gin_helper::ErrorThrower thrower,
-                      base::Optional<base::FilePath> custom_path);
+  void SetAppLogsPath(gin::Arguments* args);
 
   // Get/Set the pre-defined path in PathService.
   base::FilePath GetPath(gin_helper::ErrorThrower thrower,
@@ -184,21 +213,32 @@ class App : public ElectronBrowserClient::Delegate,
                const base::FilePath& path);
 
   void SetDesktopName(const std::string& desktop_name);
+  void SetActivationToken(const std::string& token);
   std::string GetLocale();
   std::string GetLocaleCountryCode();
-  void OnSecondInstance(const base::CommandLine::StringVector& cmd,
-                        const base::FilePath& cwd);
+  std::string GetSystemLocale(gin_helper::ErrorThrower thrower) const;
+  void OnSecondInstance(base::CommandLine cmd,
+                        const base::FilePath& cwd,
+                        const std::vector<uint8_t> additional_data);
   bool HasSingleInstanceLock() const;
-  bool RequestSingleInstanceLock();
+  bool RequestSingleInstanceLock(gin::Arguments* args);
   void ReleaseSingleInstanceLock();
   bool Relaunch(gin::Arguments* args);
+#if BUILDFLAG(IS_WIN)
+  bool CanDeElevate();
+#endif
   void DisableHardwareAcceleration(gin_helper::ErrorThrower thrower);
+  bool IsHardwareAccelerationEnabled();
   void DisableDomainBlockingFor3DAPIs(gin_helper::ErrorThrower thrower);
   bool IsAccessibilitySupportEnabled();
+  v8::Local<v8::Value> GetAccessibilitySupportFeatures();
+  void SetAccessibilitySupportFeatures(
+      gin_helper::ErrorThrower thrower,
+      const std::vector<std::string>& features);
   void SetAccessibilitySupportEnabled(gin_helper::ErrorThrower thrower,
                                       bool enabled);
-  Browser::LoginItemSettings GetLoginItemSettings(gin::Arguments* args);
-#if defined(USE_NSS_CERTS)
+  v8::Local<v8::Value> GetLoginItemSettings(gin::Arguments* args);
+#if BUILDFLAG(USE_NSS_CERTS)
   void ImportCertificate(gin_helper::ErrorThrower thrower,
                          base::Value options,
                          net::CompletionOnceCallback callback);
@@ -213,35 +253,73 @@ class App : public ElectronBrowserClient::Delegate,
   void EnableSandbox(gin_helper::ErrorThrower thrower);
   void SetUserAgentFallback(const std::string& user_agent);
   std::string GetUserAgentFallback();
-  void SetBrowserClientCanUseCustomSiteInstance(bool should_disable);
-  bool CanBrowserClientUseCustomSiteInstance();
+  v8::Local<v8::Promise> SetProxy(gin::Arguments* args);
+  v8::Local<v8::Promise> ResolveProxy(gin::Arguments* args);
 
-#if defined(OS_MAC)
+#if BUILDFLAG(IS_MAC)
   void SetActivationPolicy(gin_helper::ErrorThrower thrower,
                            const std::string& policy);
+  void StartAppShimServer(gin::Arguments* args);
+  void StopAppShimServer();
+  void ConfigureWebAuthn(gin_helper::ErrorThrower thrower,
+                         gin::Arguments* args);
   bool MoveToApplicationsFolder(gin_helper::ErrorThrower, gin::Arguments* args);
   bool IsInApplicationsFolder();
   v8::Local<v8::Value> GetDockAPI(v8::Isolate* isolate);
-  bool IsRunningUnderRosettaTranslation() const;
-  v8::Global<v8::Value> dock_;
+  void DockSetMenu(electron::api::Menu* menu);
+  v8::Local<v8::Value> DockGetMenu(v8::Isolate* isolate);
+  v8::TracedReference<v8::Value> dock_;
+  cppgc::Member<electron::api::Menu> dock_menu_;
 #endif
 
-#if defined(MAS_BUILD)
+  v8::Local<v8::Value> GetCommandLine(v8::Isolate* isolate);
+  v8::TracedReference<v8::Value> command_line_;
+
+  // app.name, getName(), getVersion() and getAppPath() answer with a string
+  // that almost never changes, so hand the same V8 string back until it does.
+  v8::Local<v8::String> GetNameString(v8::Isolate* isolate);
+  v8::Local<v8::String> GetVersionString(v8::Isolate* isolate);
+  v8::Local<v8::Value> GetAppPathValue(v8::Isolate* isolate);
+  gin_helper::CachedString name_string_;
+  gin_helper::CachedString version_string_;
+  v8::TracedReference<v8::Value> app_path_value_;  // Reset by SetAppPath.
+
+  void SetClientCertRequestPasswordHandler(v8::Isolate* isolate,
+                                           v8::Local<v8::Value> handler);
+  v8::TracedReference<v8::Function> client_cert_password_handler_;
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  bool IsRunningUnderARM64Translation() const;
+#endif
+
+#if IS_MAS_BUILD()
   base::RepeatingCallback<void()> StartAccessingSecurityScopedResource(
       gin::Arguments* args);
 #endif
 
-#if defined(OS_WIN)
+#if BUILDFLAG(IS_WIN)
   // Get the current Jump List settings.
   v8::Local<v8::Value> GetJumpListSettings();
 
   // Set or remove a custom Jump List for the application.
-  JumpListResult SetJumpList(v8::Local<v8::Value> val, gin::Arguments* args);
-#endif  // defined(OS_WIN)
+  JumpListResult SetJumpList(v8::Isolate* isolate, v8::Local<v8::Value> val);
+
+  // Set the toast activator CLSID.
+  void SetToastActivatorCLSID(gin_helper::ErrorThrower thrower,
+                              const std::string& id);
+  // Get the toast activator CLSID.
+  v8::Local<v8::Value> GetToastActivatorCLSID(v8::Isolate* isolate);
+#endif  // BUILDFLAG(IS_WIN)
+
+  // Backing storage for the additional data passed to
+  // requestSingleInstanceLock(). ProcessSingleton stores this as a non-owning
+  // base::raw_span, so it must outlive `process_singleton_`. Declared before
+  // `process_singleton_` so it is destroyed after it.
+  std::vector<uint8_t> single_instance_additional_data_;
 
   std::unique_ptr<ProcessSingleton> process_singleton_;
 
-#if defined(USE_NSS_CERTS)
+#if BUILDFLAG(USE_NSS_CERTS)
   std::unique_ptr<CertificateManagerModel> certificate_manager_model_;
 #endif
 
@@ -250,18 +328,20 @@ class App : public ElectronBrowserClient::Delegate,
 
   base::FilePath app_path_;
 
-  using ProcessMetricMap =
-      std::map<int, std::unique_ptr<electron::ProcessMetric>>;
-  ProcessMetricMap app_metrics_;
+  // pid -> electron::ProcessMetric
+  base::flat_map<content::ChildProcessId,
+                 std::unique_ptr<electron::ProcessMetric>>
+      app_metrics_;
 
   bool disable_hw_acceleration_ = false;
   bool disable_domain_blocking_for_3DAPIs_ = false;
+  bool watch_singleton_socket_on_ready_ = false;
 
-  DISALLOW_COPY_AND_ASSIGN(App);
+  std::unique_ptr<content::ScopedAccessibilityMode> scoped_accessibility_mode_;
 };
 
 }  // namespace api
 
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_API_ELECTRON_API_APP_H_
+#endif  // ELECTRON_SHELL_BROWSER_API_ELECTRON_API_APP_H_

@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: clavin <clavin@electronjs.org>
+Date: Sat, 13 Dec 2025 15:30:46 -0800
+Subject: expose GTK UI platform field
+
+Chromium used to expose this as a public static method, backed by global storage. In 7237910, these conveniences were removed.
+
+This patch should be proposed upstream.
+
+Ref: https://chromium-review.googlesource.com/c/chromium/src/+/7237910 "7237910: Remove g_gtk_ui global"
+
+diff --git a/ui/gtk/gtk_ui.h b/ui/gtk/gtk_ui.h
+index 376db80dd09f7f1f762176eec29fef3c5267740b..fdccc3bf3869f346c8d16cfb6b5fd3f63782d7f5 100644
+--- a/ui/gtk/gtk_ui.h
++++ b/ui/gtk/gtk_ui.h
+@@ -54,6 +54,8 @@ class GtkUi : public ui::LinuxUiAndTheme {
+ 
+   ~GtkUi() override;
+ 
++  GtkUiPlatform* GetPlatform() const { return platform_.get(); }
++
+   // Setters used by SettingsProvider:
+   void SetWindowButtonOrdering(
+       const std::vector<views::FrameButton>& leading_buttons,

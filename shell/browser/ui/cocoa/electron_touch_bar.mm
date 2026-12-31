@@ -10,8 +10,11 @@
 
 #include "base/strings/sys_string_conversions.h"
 #include "shell/browser/javascript_environment.h"
+#include "shell/browser/native_window.h"
 #include "shell/common/color_util.h"
 #include "shell/common/gin_converters/image_converter.h"
+#include "shell/common/gin_helper/dictionary.h"
+#include "shell/common/gin_helper/persistent_dictionary.h"
 #include "skia/ext/skia_utils_mac.h"
 #include "ui/gfx/image/image.h"
 
@@ -55,10 +58,10 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 }
 
 - (NSTouchBar*)touchBarFromItemIdentifiers:(NSMutableArray*)items {
-  base::scoped_nsobject<NSTouchBar> bar([[NSTouchBar alloc] init]);
+  NSTouchBar* bar = [[NSTouchBar alloc] init];
   [bar setDelegate:delegate_];
   [bar setDefaultItemIdentifiers:items];
-  return bar.autorelease();
+  return bar;
 }
 
 - (NSMutableArray*)identifiersFromSettings:
@@ -67,38 +70,36 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 
   bool has_other_items_proxy = false;
 
-  if (@available(macOS 10.12.2, *)) {
-    for (const auto& item : dicts) {
-      std::string type;
-      std::string item_id;
-      if (item.Get("type", &type) && item.Get("id", &item_id)) {
-        NSTouchBarItemIdentifier identifier = nil;
-        if (type == "spacer") {
-          std::string size;
-          item.Get("size", &size);
-          if (size == "large") {
-            identifier = NSTouchBarItemIdentifierFixedSpaceLarge;
-          } else if (size == "flexible") {
-            identifier = NSTouchBarItemIdentifierFlexibleSpace;
-          } else {
-            identifier = NSTouchBarItemIdentifierFixedSpaceSmall;
-          }
-        } else if (type == "other_items_proxy") {
-          identifier = NSTouchBarItemIdentifierOtherItemsProxy;
-          has_other_items_proxy = true;
+  for (const auto& item : dicts) {
+    std::string type;
+    std::string item_id;
+    if (item.Get("type", &type) && item.Get("id", &item_id)) {
+      NSTouchBarItemIdentifier identifier = nil;
+      if (type == "spacer") {
+        std::string size;
+        item.Get("size", &size);
+        if (size == "large") {
+          identifier = NSTouchBarItemIdentifierFixedSpaceLarge;
+        } else if (size == "flexible") {
+          identifier = NSTouchBarItemIdentifierFlexibleSpace;
         } else {
-          identifier = [self identifierFromID:item_id type:type];
+          identifier = NSTouchBarItemIdentifierFixedSpaceSmall;
         }
+      } else if (type == "other_items_proxy") {
+        identifier = NSTouchBarItemIdentifierOtherItemsProxy;
+        has_other_items_proxy = true;
+      } else {
+        identifier = [self identifierFromID:item_id type:type];
+      }
 
-        if (identifier) {
-          settings_[item_id] = item;
-          [identifiers addObject:identifier];
-        }
+      if (identifier) {
+        settings_[item_id] = item;
+        [identifiers addObject:identifier];
       }
     }
-    if (!has_other_items_proxy)
-      [identifiers addObject:NSTouchBarItemIdentifierOtherItemsProxy];
   }
+  if (!has_other_items_proxy)
+    [identifiers addObject:NSTouchBarItemIdentifierOtherItemsProxy];
 
   return identifiers;
 }
@@ -140,8 +141,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 - (void)refreshTouchBarItem:(NSTouchBar*)touchBar
                          id:(NSTouchBarItemIdentifier)identifier
                    withType:(const std::string&)item_type
-               withSettings:(const gin_helper::PersistentDictionary&)settings
-    API_AVAILABLE(macosx(10.12.2)) {
+               withSettings:(const gin_helper::PersistentDictionary&)settings {
   NSTouchBarItem* item = [touchBar itemForIdentifier:identifier];
   if (!item)
     return;
@@ -184,7 +184,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
     identifier = [self identifierFromID:item_id type:type];
   }
   if (identifier) {
-    [self addNonDefaultTouchBarItems:{std::move(item)}];
+    [self addNonDefaultTouchBarItems:{item}];
     touchBar.escapeKeyReplacementItemIdentifier = identifier;
   } else {
     touchBar.escapeKeyReplacementItemIdentifier = nil;
@@ -244,8 +244,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 - (void)buttonAction:(id)sender {
   NSString* item_id =
       [NSString stringWithFormat:@"%ld", ((NSButton*)sender).tag];
-  window_->NotifyTouchBarItemInteraction([item_id UTF8String],
-                                         base::DictionaryValue());
+  window_->NotifyTouchBarItemInteraction(base::SysNSStringToUTF8(item_id), {});
 }
 
 - (void)colorPickerAction:(id)sender {
@@ -255,19 +254,20 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   NSColor* color = ((NSColorPickerTouchBarItem*)sender).color;
   std::string hex_color =
       electron::ToRGBHex(skia::NSDeviceColorToSkColor(color));
-  base::DictionaryValue details;
-  details.SetString("color", hex_color);
-  window_->NotifyTouchBarItemInteraction([item_id UTF8String], details);
+  base::DictValue details;
+  details.Set("color", hex_color);
+  window_->NotifyTouchBarItemInteraction(base::SysNSStringToUTF8(item_id),
+                                         std::move(details));
 }
 
 - (void)sliderAction:(id)sender {
   NSString* identifier = ((NSSliderTouchBarItem*)sender).identifier;
   NSString* item_id = [self idFromIdentifier:identifier
                                   withPrefix:SliderIdentifier];
-  base::DictionaryValue details;
-  details.SetInteger("value",
-                     [((NSSliderTouchBarItem*)sender).slider intValue]);
-  window_->NotifyTouchBarItemInteraction([item_id UTF8String], details);
+  base::DictValue details;
+  details.Set("value", [((NSSliderTouchBarItem*)sender).slider intValue]);
+  window_->NotifyTouchBarItemInteraction(base::SysNSStringToUTF8(item_id),
+                                         std::move(details));
 }
 
 - (NSString*)idFromIdentifier:(NSString*)identifier
@@ -278,34 +278,33 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 - (void)segmentedControlAction:(id)sender {
   NSString* item_id =
       [NSString stringWithFormat:@"%ld", ((NSSegmentedControl*)sender).tag];
-  base::DictionaryValue details;
-  details.SetInteger("selectedIndex",
-                     ((NSSegmentedControl*)sender).selectedSegment);
-  details.SetBoolean(
+  base::DictValue details;
+  details.Set("selectedIndex",
+              static_cast<int>(((NSSegmentedControl*)sender).selectedSegment));
+  details.Set(
       "isSelected",
       [((NSSegmentedControl*)sender)
           isSelectedForSegment:((NSSegmentedControl*)sender).selectedSegment]);
-  window_->NotifyTouchBarItemInteraction([item_id UTF8String], details);
+  window_->NotifyTouchBarItemInteraction(base::SysNSStringToUTF8(item_id),
+                                         std::move(details));
 }
 
 - (void)scrubber:(NSScrubber*)scrubber
-    didSelectItemAtIndex:(NSInteger)selectedIndex
-    API_AVAILABLE(macosx(10.12.2)) {
-  base::DictionaryValue details;
-  details.SetInteger("selectedIndex", selectedIndex);
-  details.SetString("type", "select");
-  window_->NotifyTouchBarItemInteraction([scrubber.identifier UTF8String],
-                                         details);
+    didSelectItemAtIndex:(NSInteger)selectedIndex {
+  base::DictValue details;
+  details.Set("selectedIndex", static_cast<int>(selectedIndex));
+  details.Set("type", "select");
+  window_->NotifyTouchBarItemInteraction(
+      base::SysNSStringToUTF8(scrubber.identifier), std::move(details));
 }
 
 - (void)scrubber:(NSScrubber*)scrubber
-    didHighlightItemAtIndex:(NSInteger)highlightedIndex
-    API_AVAILABLE(macosx(10.12.2)) {
-  base::DictionaryValue details;
-  details.SetInteger("highlightedIndex", highlightedIndex);
-  details.SetString("type", "highlight");
-  window_->NotifyTouchBarItemInteraction([scrubber.identifier UTF8String],
-                                         details);
+    didHighlightItemAtIndex:(NSInteger)highlightedIndex {
+  base::DictValue details;
+  details.Set("highlightedIndex", static_cast<int>(highlightedIndex));
+  details.Set("type", "highlight");
+  window_->NotifyTouchBarItemInteraction(
+      base::SysNSStringToUTF8(scrubber.identifier), std::move(details));
 }
 
 - (NSTouchBarItemIdentifier)identifierFromID:(const std::string&)item_id
@@ -335,17 +334,17 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 }
 
 - (bool)hasItemWithID:(const std::string&)item_id {
-  return settings_.find(item_id) != settings_.end();
+  return settings_.contains(item_id);
 }
 
 - (NSColor*)colorFromHexColorString:(const std::string&)colorString {
-  SkColor color = electron::ParseHexColor(colorString);
+  SkColor color = electron::ParseCSSColor(colorString).value_or(SK_ColorWHITE);
   return skia::SkColorToDeviceNSColor(color);
 }
 
 - (NSTouchBarItem*)makeButtonForID:(NSString*)id
                     withIdentifier:(NSString*)identifier {
-  std::string s_id([id UTF8String]);
+  std::string s_id = base::SysNSStringToUTF8(id);
   if (![self hasItemWithID:s_id])
     return nil;
 
@@ -353,15 +352,15 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   v8::HandleScope handle_scope(isolate);
 
   gin_helper::PersistentDictionary settings = settings_[s_id];
-  base::scoped_nsobject<NSCustomTouchBarItem> item(
-      [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier]);
+  NSCustomTouchBarItem* item =
+      [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
   NSButton* button = [NSButton buttonWithTitle:@""
                                         target:self
                                         action:@selector(buttonAction:)];
   button.tag = [id floatValue];
   [item setView:button];
   [self updateButton:item withSettings:settings];
-  return item.autorelease();
+  return item;
 }
 
 - (void)updateButton:(NSCustomTouchBarItem*)item
@@ -399,14 +398,13 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
     }
   }
 
-  bool enabled = true;
-  settings.Get("enabled", &enabled);
+  const bool enabled = settings.ValueOrDefault("enabled", true);
   [button setEnabled:enabled];
 }
 
 - (NSTouchBarItem*)makeLabelForID:(NSString*)id
                    withIdentifier:(NSString*)identifier {
-  std::string s_id([id UTF8String]);
+  std::string s_id = base::SysNSStringToUTF8(id);
   if (![self hasItemWithID:s_id])
     return nil;
 
@@ -414,11 +412,11 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   v8::HandleScope handle_scope(isolate);
 
   gin_helper::PersistentDictionary settings = settings_[s_id];
-  base::scoped_nsobject<NSCustomTouchBarItem> item(
-      [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier]);
+  NSCustomTouchBarItem* item =
+      [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
   [item setView:[NSTextField labelWithString:@""]];
   [self updateLabel:item withSettings:settings];
-  return item.autorelease();
+  return item;
 }
 
 - (void)updateLabel:(NSCustomTouchBarItem*)item
@@ -443,7 +441,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 
 - (NSTouchBarItem*)makeColorPickerForID:(NSString*)id
                          withIdentifier:(NSString*)identifier {
-  std::string s_id([id UTF8String]);
+  std::string s_id = base::SysNSStringToUTF8(id);
   if (![self hasItemWithID:s_id])
     return nil;
 
@@ -451,20 +449,19 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   v8::HandleScope scope(isolate);
 
   gin_helper::PersistentDictionary settings = settings_[s_id];
-  base::scoped_nsobject<NSColorPickerTouchBarItem> item(
-      [[NSColorPickerTouchBarItem alloc] initWithIdentifier:identifier]);
+  NSColorPickerTouchBarItem* item =
+      [[NSColorPickerTouchBarItem alloc] initWithIdentifier:identifier];
   [item setTarget:self];
   [item setAction:@selector(colorPickerAction:)];
   [self updateColorPicker:item withSettings:settings];
-  return item.autorelease();
+  return item;
 }
 
 - (void)updateColorPicker:(NSColorPickerTouchBarItem*)item
              withSettings:(const gin_helper::PersistentDictionary&)settings {
   std::vector<std::string> colors;
   if (settings.Get("availableColors", &colors) && !colors.empty()) {
-    NSColorList* color_list =
-        [[[NSColorList alloc] initWithName:@""] autorelease];
+    NSColorList* color_list = [[NSColorList alloc] initWithName:@""];
     for (size_t i = 0; i < colors.size(); ++i) {
       [color_list insertColor:[self colorFromHexColorString:colors[i]]
                           key:base::SysUTF8ToNSString(colors[i])
@@ -481,7 +478,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 
 - (NSTouchBarItem*)makeSliderForID:(NSString*)id
                     withIdentifier:(NSString*)identifier {
-  std::string s_id([id UTF8String]);
+  std::string s_id = base::SysNSStringToUTF8(id);
   if (![self hasItemWithID:s_id])
     return nil;
 
@@ -489,12 +486,12 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   v8::HandleScope handle_scope(isolate);
 
   gin_helper::PersistentDictionary settings = settings_[s_id];
-  base::scoped_nsobject<NSSliderTouchBarItem> item(
-      [[NSSliderTouchBarItem alloc] initWithIdentifier:identifier]);
+  NSSliderTouchBarItem* item =
+      [[NSSliderTouchBarItem alloc] initWithIdentifier:identifier];
   [item setTarget:self];
   [item setAction:@selector(sliderAction:)];
   [self updateSlider:item withSettings:settings];
-  return item.autorelease();
+  return item;
 }
 
 - (void)updateSlider:(NSSliderTouchBarItem*)item
@@ -503,21 +500,14 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   settings.Get("label", &label);
   item.label = base::SysUTF8ToNSString(label);
 
-  int maxValue = 100;
-  int minValue = 0;
-  int value = 50;
-  settings.Get("minValue", &minValue);
-  settings.Get("maxValue", &maxValue);
-  settings.Get("value", &value);
-
-  item.slider.minValue = minValue;
-  item.slider.maxValue = maxValue;
-  item.slider.doubleValue = value;
+  item.slider.minValue = settings.ValueOrDefault("minValue", 0);
+  item.slider.maxValue = settings.ValueOrDefault("maxValue", 100);
+  item.slider.doubleValue = settings.ValueOrDefault("value", 50);
 }
 
 - (NSTouchBarItem*)makePopoverForID:(NSString*)id
                      withIdentifier:(NSString*)identifier {
-  std::string s_id([id UTF8String]);
+  std::string s_id = base::SysNSStringToUTF8(id);
   if (![self hasItemWithID:s_id])
     return nil;
 
@@ -525,10 +515,10 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   v8::HandleScope handle_scope(isolate);
 
   gin_helper::PersistentDictionary settings = settings_[s_id];
-  base::scoped_nsobject<NSPopoverTouchBarItem> item(
-      [[NSPopoverTouchBarItem alloc] initWithIdentifier:identifier]);
+  NSPopoverTouchBarItem* item =
+      [[NSPopoverTouchBarItem alloc] initWithIdentifier:identifier];
   [self updatePopover:item withSettings:settings];
-  return item.autorelease();
+  return item;
 }
 
 - (void)updatePopover:(NSPopoverTouchBarItem*)item
@@ -542,16 +532,14 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
     item.collapsedRepresentationImage = image.AsNSImage();
   }
 
-  bool showCloseButton = true;
-  settings.Get("showCloseButton", &showCloseButton);
-  item.showsCloseButton = showCloseButton;
+  item.showsCloseButton = settings.ValueOrDefault("showCloseButton", true);
 
   v8::Isolate* isolate = electron::JavascriptEnvironment::GetIsolate();
   v8::HandleScope handle_scope(isolate);
 
   gin_helper::PersistentDictionary child;
   std::vector<gin_helper::PersistentDictionary> items;
-  if (settings.Get("child", &child) && child.Get("ordereredItems", &items)) {
+  if (settings.Get("child", &child) && child.Get("orderedItems", &items)) {
     item.popoverTouchBar =
         [self touchBarFromItemIdentifiers:[self identifiersFromSettings:items]];
   }
@@ -559,7 +547,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 
 - (NSTouchBarItem*)makeGroupForID:(NSString*)id
                    withIdentifier:(NSString*)identifier {
-  std::string s_id([id UTF8String]);
+  std::string s_id = base::SysNSStringToUTF8(id);
   if (![self hasItemWithID:s_id])
     return nil;
 
@@ -572,7 +560,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   if (!settings.Get("child", &child))
     return nil;
   std::vector<gin_helper::PersistentDictionary> items;
-  if (!child.Get("ordereredItems", &items))
+  if (!child.Get("orderedItems", &items))
     return nil;
 
   NSMutableArray* generatedItems = [NSMutableArray array];
@@ -592,8 +580,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 }
 
 - (void)updateGroup:(NSGroupTouchBarItem*)item
-       withSettings:(const gin_helper::PersistentDictionary&)settings
-    API_AVAILABLE(macosx(10.12.2)) {
+       withSettings:(const gin_helper::PersistentDictionary&)settings {
   v8::Isolate* isolate = electron::JavascriptEnvironment::GetIsolate();
   v8::HandleScope handle_scope(isolate);
 
@@ -601,7 +588,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   if (!settings.Get("child", &child))
     return;
   std::vector<gin_helper::PersistentDictionary> items;
-  if (!child.Get("ordereredItems", &items))
+  if (!child.Get("orderedItems", &items))
     return;
 
   item.groupTouchBar =
@@ -609,9 +596,8 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 }
 
 - (NSTouchBarItem*)makeSegmentedControlForID:(NSString*)id
-                              withIdentifier:(NSString*)identifier
-    API_AVAILABLE(macosx(10.12.2)) {
-  std::string s_id([id UTF8String]);
+                              withIdentifier:(NSString*)identifier {
+  std::string s_id = base::SysNSStringToUTF8(id);
   if (![self hasItemWithID:s_id])
     return nil;
 
@@ -619,8 +605,8 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   v8::HandleScope handle_scope(isolate);
 
   gin_helper::PersistentDictionary settings = settings_[s_id];
-  base::scoped_nsobject<NSCustomTouchBarItem> item(
-      [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier]);
+  NSCustomTouchBarItem* item =
+      [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
 
   NSSegmentedControl* control = [NSSegmentedControl
       segmentedControlWithLabels:[NSMutableArray array]
@@ -631,12 +617,12 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   [item setView:control];
 
   [self updateSegmentedControl:item withSettings:settings];
-  return item.autorelease();
+  return item;
 }
 
 - (void)updateSegmentedControl:(NSCustomTouchBarItem*)item
-                  withSettings:(const gin_helper::PersistentDictionary&)settings
-    API_AVAILABLE(macosx(10.12.2)) {
+                  withSettings:
+                      (const gin_helper::PersistentDictionary&)settings {
   NSSegmentedControl* control = item.view;
 
   std::string segmentStyle;
@@ -674,8 +660,7 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   for (size_t i = 0; i < segments.size(); ++i) {
     std::string label;
     gfx::Image image;
-    bool enabled = true;
-    segments[i].Get("enabled", &enabled);
+    const bool enabled = segments[i].ValueOrDefault("enabled", true);
     if (segments[i].Get("label", &label)) {
       [control setLabel:base::SysUTF8ToNSString(label) forSegment:i];
     } else {
@@ -690,16 +675,14 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
     [control setEnabled:enabled forSegment:i];
   }
 
-  int selectedIndex = 0;
-  settings.Get("selectedIndex", &selectedIndex);
+  const int selectedIndex = settings.ValueOrDefault("selectedIndex", 0);
   if (selectedIndex >= 0 && selectedIndex < control.segmentCount)
     control.selectedSegment = selectedIndex;
 }
 
 - (NSTouchBarItem*)makeScrubberForID:(NSString*)id
-                      withIdentifier:(NSString*)identifier
-    API_AVAILABLE(macosx(10.12.2)) {
-  std::string s_id([id UTF8String]);
+                      withIdentifier:(NSString*)identifier {
+  std::string s_id = base::SysNSStringToUTF8(id);
   if (![self hasItemWithID:s_id])
     return nil;
 
@@ -707,11 +690,10 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   v8::HandleScope handle_scope(isolate);
 
   gin_helper::PersistentDictionary settings = settings_[s_id];
-  base::scoped_nsobject<NSCustomTouchBarItem> item(
-      [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier]);
+  NSCustomTouchBarItem* item =
+      [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
 
-  NSScrubber* scrubber =
-      [[[NSScrubber alloc] initWithFrame:NSZeroRect] autorelease];
+  NSScrubber* scrubber = [[NSScrubber alloc] initWithFrame:NSZeroRect];
 
   [scrubber registerClass:[NSScrubberTextItemView class]
         forItemIdentifier:TextScrubberItemIdentifier];
@@ -725,17 +707,19 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   [item setView:scrubber];
   [self updateScrubber:item withSettings:settings];
 
-  return item.autorelease();
+  return item;
 }
 
 - (void)updateScrubber:(NSCustomTouchBarItem*)item
-          withSettings:(const gin_helper::PersistentDictionary&)settings
-    API_AVAILABLE(macosx(10.12.2)) {
+          withSettings:(const gin_helper::PersistentDictionary&)settings {
   NSScrubber* scrubber = item.view;
 
-  bool showsArrowButtons = false;
-  settings.Get("showArrowButtons", &showsArrowButtons);
-  scrubber.showsArrowButtons = showsArrowButtons;
+  const bool showsArrowButtons =
+      settings.ValueOrDefault("showArrowButtons", false);
+  // The scrubber will crash if the user tries to scroll
+  // and there are no items.
+  if ([self numberOfItemsForScrubber:scrubber] > 0)
+    scrubber.showsArrowButtons = showsArrowButtons;
 
   std::string selectedStyle;
   std::string overlayStyle;
@@ -770,16 +754,13 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
     scrubber.mode = NSScrubberModeFree;
   }
 
-  bool continuous = true;
-  settings.Get("continuous", &continuous);
-  scrubber.continuous = continuous;
+  scrubber.continuous = settings.ValueOrDefault("continuous", true);
 
   [scrubber reloadData];
 }
 
-- (NSInteger)numberOfItemsForScrubber:(NSScrubber*)scrubber
-    API_AVAILABLE(macosx(10.12.2)) {
-  std::string s_id([[scrubber identifier] UTF8String]);
+- (NSInteger)numberOfItemsForScrubber:(NSScrubber*)scrubber {
+  std::string s_id = base::SysNSStringToUTF8(scrubber.identifier);
   if (![self hasItemWithID:s_id])
     return 0;
 
@@ -793,11 +774,10 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
 }
 
 - (NSScrubberItemView*)scrubber:(NSScrubber*)scrubber
-             viewForItemAtIndex:(NSInteger)index
-    API_AVAILABLE(macosx(10.12.2)) {
-  std::string s_id([[scrubber identifier] UTF8String]);
+             viewForItemAtIndex:(NSInteger)index {
+  std::string s_id = base::SysNSStringToUTF8(scrubber.identifier);
   if (![self hasItemWithID:s_id])
-    return nil;
+    return [[NSScrubberItemView alloc] initWithFrame:NSZeroRect];
 
   v8::Isolate* isolate = electron::JavascriptEnvironment::GetIsolate();
   v8::HandleScope handle_scope(isolate);
@@ -805,44 +785,43 @@ static NSString* const ImageScrubberItemIdentifier = @"scrubber.image.item";
   gin_helper::PersistentDictionary settings = settings_[s_id];
   std::vector<gin_helper::PersistentDictionary> items;
   if (!settings.Get("items", &items))
-    return nil;
+    return [[NSScrubberItemView alloc] initWithFrame:NSZeroRect];
 
   if (index >= static_cast<NSInteger>(items.size()))
-    return nil;
+    return [[NSScrubberItemView alloc] initWithFrame:NSZeroRect];
 
   gin_helper::PersistentDictionary item = items[index];
 
-  NSScrubberItemView* itemView;
   std::string title;
 
   if (item.Get("label", &title)) {
     NSScrubberTextItemView* view =
         [scrubber makeItemWithIdentifier:TextScrubberItemIdentifier owner:self];
+    if (!view)
+      return [[NSScrubberItemView alloc] initWithFrame:NSZeroRect];
     view.title = base::SysUTF8ToNSString(title);
-    itemView = view;
-  } else {
-    NSScrubberImageItemView* view =
-        [scrubber makeItemWithIdentifier:ImageScrubberItemIdentifier
-                                   owner:self];
-    gfx::Image image;
-    if (item.Get("icon", &image)) {
-      view.image = image.AsNSImage();
-    }
-    itemView = view;
+    return view;
   }
 
-  return itemView;
+  NSScrubberImageItemView* view =
+      [scrubber makeItemWithIdentifier:ImageScrubberItemIdentifier owner:self];
+  if (!view)
+    return [[NSScrubberItemView alloc] initWithFrame:NSZeroRect];
+  gfx::Image image;
+  if (item.Get("icon", &image))
+    view.image = image.AsNSImage();
+  return view;
 }
 
 - (NSSize)scrubber:(NSScrubber*)scrubber
                 layout:(NSScrubberFlowLayout*)layout
-    sizeForItemAtIndex:(NSInteger)itemIndex API_AVAILABLE(macosx(10.12.2)) {
+    sizeForItemAtIndex:(NSInteger)itemIndex {
   NSInteger width = 50;
   NSInteger height = 30;
   NSInteger margin = 15;
   NSSize defaultSize = NSMakeSize(width, height);
 
-  std::string s_id([[scrubber identifier] UTF8String]);
+  std::string s_id = base::SysNSStringToUTF8(scrubber.identifier);
   if (![self hasItemWithID:s_id])
     return defaultSize;
 

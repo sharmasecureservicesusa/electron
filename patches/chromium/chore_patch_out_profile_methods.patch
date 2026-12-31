@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Charles Kerr <charles@charleskerr.com>
+Date: Wed, 17 May 2023 14:42:09 -0500
+Subject: chore: patch out Profile methods
+
+Electron does not support Profiles, so we need to patch it out of any
+code that we use.
+
+diff --git a/chrome/browser/pdf/chrome_pdf_stream_delegate.cc b/chrome/browser/pdf/chrome_pdf_stream_delegate.cc
+index e7f4579d27a998a031c604396c6264b387a65010..4d9b336ace25817eca378770f44dc3265ad2e4b1 100644
+--- a/chrome/browser/pdf/chrome_pdf_stream_delegate.cc
++++ b/chrome/browser/pdf/chrome_pdf_stream_delegate.cc
+@@ -45,6 +45,7 @@ namespace {
+ // hierarchy is: enterprise policy > user choice > finch experiment.
+ bool ShouldEnableSkiaRenderer(content::WebContents* contents) {
+   CHECK(contents);
++#if 0
+   const PrefService* prefs =
+       Profile::FromBrowserContext(contents->GetBrowserContext())->GetPrefs();
+ 
+@@ -52,6 +53,7 @@ bool ShouldEnableSkiaRenderer(content::WebContents* contents) {
+   if (prefs->IsManagedPreference(prefs::kPdfUseSkiaRendererEnabled)) {
+     return prefs->GetBoolean(prefs::kPdfUseSkiaRendererEnabled);
+   }
++#endif
+ 
+   //  When the enterprise policy is not set, use finch/feature flag choice.
+   return base::FeatureList::IsEnabled(
+@@ -63,6 +65,7 @@ bool ShouldEnableSkiaRenderer(content::WebContents* contents) {
+ // priority hierarchy is: enterprise policy > user choice > finch experiment.
+ bool ShouldEnableXfaForms(content::WebContents* contents) {
+   CHECK(contents);
++#if 0
+   const PrefService* prefs =
+       Profile::FromBrowserContext(contents->GetBrowserContext())->GetPrefs();
+ 
+@@ -70,6 +73,7 @@ bool ShouldEnableXfaForms(content::WebContents* contents) {
+   if (prefs->IsManagedPreference(prefs::kPdfXfaFormsEnabled)) {
+     return prefs->GetBoolean(prefs::kPdfXfaFormsEnabled);
+   }
++#endif
+ 
+   //  When the enterprise policy is not set, use finch/feature flag choice.
+   return base::FeatureList::IsEnabled(chrome_pdf::features::kPdfXfaSupport);
+diff --git a/chrome/browser/pdf/pdf_extension_util.cc b/chrome/browser/pdf/pdf_extension_util.cc
+index b033800420299aee1a9fb0a78464d51597cd24c0..061496299d8d8338ac50092234c934e5993aa1a3 100644
+--- a/chrome/browser/pdf/pdf_extension_util.cc
++++ b/chrome/browser/pdf/pdf_extension_util.cc
+@@ -16,8 +16,6 @@
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
+-#include "chrome/browser/glic/public/glic_enabling.h"
+-#include "chrome/browser/glic/public/glic_provider_spec.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/common/chrome_features.h"
+ #include "chrome/common/extensions/api/pdf_viewer_private.h"
+@@ -263,10 +261,13 @@ bool IsPrintingEnabled(content::BrowserContext* context) {
+ 
+ #if BUILDFLAG(ENABLE_PDF_INK2)
+ bool IsPdfAnnotationsEnabledByPolicy(content::BrowserContext* context) {
++# if 0
+   PrefService* prefs =
+       context ? Profile::FromBrowserContext(context)->GetPrefs() : nullptr;
+   return !prefs || !prefs->IsManagedPreference(prefs::kPdfAnnotationsEnabled) ||
+          prefs->GetBoolean(prefs::kPdfAnnotationsEnabled);
++#endif
++  return true;
+ }
+ 
+ bool IsPdfInk2AnnotationsEnabled(content::BrowserContext* context) {
+@@ -344,7 +345,6 @@ base::DictValue GetStrings(PdfViewerContext context) {
+ 
+ base::DictValue GetAdditionalData(content::WebContents* web_contents) {
+   content::BrowserContext* context = web_contents->GetBrowserContext();
+-  Profile* profile = Profile::FromBrowserContext(context);
+   // NOTE: This function should not include any data used for $i18n{}
+   // replacements. The i18n string resources should be added using GetStrings()
+   // above instead.
+@@ -354,10 +354,13 @@ base::DictValue GetAdditionalData(content::WebContents* web_contents) {
+                chrome_pdf::features::kPdfGetSaveDataInBlocks));
+   dict.Set("pdfGlicSummarizeEnabled",
+            ShouldShowGlicSummarizeButton(web_contents));
++#if 0
+   dict.Set("pdfGlicSummarizeUseLongButtonText",
+-           glic::GetGlicProviderSpec(profile)
++           glic::GetGlicProviderSpec(Profile::FromBrowserContext(context))
+                .GetPdfSummarizeFeatureParams()
+                .use_long_button_text);
++#endif
++  dict.Set("pdfGlicSummarizeUseLongButtonText", false);
+   dict.Set(
+       "pdfSearchifySaveEnabled",
+       base::FeatureList::IsEnabled(chrome_pdf::features::kPdfSearchifySave));
+@@ -492,11 +495,13 @@ bool ShouldShowGlicSummarizeButton(content::WebContents* web_contents) {
+     return false;
+   }
+ 
++#if 0
+   Profile* profile =
+       Profile::FromBrowserContext(web_contents->GetBrowserContext());
+   if (!glic::GlicEnabling::IsPdfSummarizeEnabled(profile)) {
+     return false;
+   }
++#endif
+ 
+   auto* tab_interface = tabs::TabInterface::MaybeGetFromContents(web_contents);
+   if (tab_interface && !tab_interface->IsInNormalWindow()) {
+diff --git a/chrome/browser/pdf/pdf_help_bubble_handler_factory.cc b/chrome/browser/pdf/pdf_help_bubble_handler_factory.cc
+index 508a205d43192ddc05e777d4e91a66d3333d557d..67582c928dc4c1d71aa28373eb6f00ef2644eed5 100644
+--- a/chrome/browser/pdf/pdf_help_bubble_handler_factory.cc
++++ b/chrome/browser/pdf/pdf_help_bubble_handler_factory.cc
+@@ -39,10 +39,13 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(PdfHelpBubbleHandlerFactory,
+ void PdfHelpBubbleHandlerFactory::Create(
+     content::RenderFrameHost* render_frame_host,
+     HelpFactoryPendingReceiver receiver) {
+-  bool is_feature_enabled =
++  bool is_feature_enabled = false;
++#if 0
++  is_feature_enabled =
+       glic::GetGlicProviderSpec(
+           Profile::FromBrowserContext(render_frame_host->GetBrowserContext()))
+           .SupportsFeature(glic::GlicFeature::kPdfSummarize);
++#endif
+ #if BUILDFLAG(ENABLE_PDF_INK2)
+   is_feature_enabled |=
+       base::FeatureList::IsEnabled(chrome_pdf::features::kPdfInk2);
+diff --git a/chrome/browser/spellchecker/spellcheck_service.cc b/chrome/browser/spellchecker/spellcheck_service.cc
+index 4169e2d5c2ef036f89a42ea680fe6d388719b7dc..d527daf991ea9bf480d75b9184cd2268b103be8c 100644
+--- a/chrome/browser/spellchecker/spellcheck_service.cc
++++ b/chrome/browser/spellchecker/spellcheck_service.cc
+@@ -25,8 +25,10 @@
+ #include "base/timer/elapsed_timer.h"
+ #include "base/values.h"
+ #include "build/build_config.h"
++#if 0
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profiles_state.h"
++#endif
+ #include "chrome/browser/search/search.h"
+ #include "chrome/browser/spellchecker/spellcheck_factory.h"
+ #include "chrome/browser/spellchecker/spellcheck_hunspell_dictionary.h"
+@@ -75,7 +77,10 @@ SpellcheckService::SpellCheckerBinder& GetSpellCheckerBinderOverride() {
+ // Only record spelling-configuration metrics for profiles in which the user
+ // can configure spelling.
+ bool RecordSpellingConfigurationMetrics(content::BrowserContext* context) {
++#if 0
+   return profiles::IsRegularUserProfile(Profile::FromBrowserContext(context));
++#endif
++  return true;
+ }
+ 
+ }  // namespace
+@@ -504,11 +509,13 @@ void SpellcheckService::InitForRenderer(content::RenderProcessHost* host) {
+       features::kInitialWebUIWithoutSpellCheck.Get()) {
+     return;
+   }
++#if 0
+   if (base::FeatureList::IsEnabled(
+           features::kInitialWebUIWithoutSpellCheckForNtp) &&
+       host->GetUserData(search::kIsNTPProcessKey)) {
+     return;
+   }
++#endif
+ 
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M163);
+ 

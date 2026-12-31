@@ -2,28 +2,29 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_UI_ACCELERATOR_UTIL_H_
-#define SHELL_BROWSER_UI_ACCELERATOR_UTIL_H_
+#ifndef ELECTRON_SHELL_BROWSER_UI_ACCELERATOR_UTIL_H_
+#define ELECTRON_SHELL_BROWSER_UI_ACCELERATOR_UTIL_H_
 
 #include <map>
-#include <string>
+#include <string_view>
 
+#include "base/memory/raw_ptr.h"
 #include "shell/browser/ui/electron_menu_model.h"
 #include "ui/base/accelerators/accelerator.h"
 
 namespace accelerator_util {
 
 typedef struct {
-  int position;
-  electron::ElectronMenuModel* model;
+  size_t position;
+  raw_ptr<electron::ElectronMenuModel> model;
 } MenuItem;
 typedef std::map<ui::Accelerator, MenuItem> AcceleratorTable;
 
 // Parse a string as an accelerator.
-bool StringToAccelerator(const std::string& description,
+bool StringToAccelerator(std::string_view shortcut,
                          ui::Accelerator* accelerator);
 
-// Generate a table that contains memu model's accelerators and command ids.
+// Generate a table that contains menu model's accelerators and command ids.
 void GenerateAcceleratorTable(AcceleratorTable* table,
                               electron::ElectronMenuModel* model);
 
@@ -33,4 +34,4 @@ bool TriggerAcceleratorTableCommand(AcceleratorTable* table,
 
 }  // namespace accelerator_util
 
-#endif  // SHELL_BROWSER_UI_ACCELERATOR_UTIL_H_
+#endif  // ELECTRON_SHELL_BROWSER_UI_ACCELERATOR_UTIL_H_

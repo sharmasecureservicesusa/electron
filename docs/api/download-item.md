@@ -1,16 +1,25 @@
 ## Class: DownloadItem
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
 > Control file downloads from remote sources.
 
-Process: [Main](../glossary.md#main-process)
+Process: [Main](../glossary.md#main-process)<br />
+_This class is not exported from the `'electron'` module. It is only available as a return value of other methods in the Electron API._
 
 `DownloadItem` is an [EventEmitter][event-emitter] that represents a download item in Electron.
 It is used in `will-download` event of `Session` class, and allows users to
 control the download item.
 
-```javascript
+```js
 // In the main process.
 const { BrowserWindow } = require('electron')
+
 const win = new BrowserWindow()
 win.webContents.session.on('will-download', (event, item, webContents) => {
   // Set the save path, making Electron not to prompt a save dialog.
@@ -41,10 +50,17 @@ win.webContents.session.on('will-download', (event, item, webContents) => {
 
 #### Event: 'updated'
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
 Returns:
 
 * `event` Event
-* `state` String - Can be `progressing` or `interrupted`.
+* `state` string - Can be `progressing` or `interrupted`.
 
 Emitted when the download has been updated and is not done.
 
@@ -55,10 +71,17 @@ The `state` can be one of following:
 
 #### Event: 'done'
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
 Returns:
 
 * `event` Event
-* `state` String - Can be `completed`, `cancelled` or `interrupted`.
+* `state` string - Can be `completed`, `cancelled` or `interrupted`.
 
 Emitted when the download is in a terminal state. This includes a completed
 download, a cancelled download (via `downloadItem.cancel()`), and interrupted
@@ -76,7 +99,14 @@ The `downloadItem` object has the following methods:
 
 #### `downloadItem.setSavePath(path)`
 
-* `path` String - Set the save file path of the download item.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
+* `path` string - Set the save file path of the download item.
 
 The API is only available in session's `will-download` callback function.
 If `path` doesn't exist, Electron will try to make the directory recursively.
@@ -85,11 +115,25 @@ routine to determine the save path; this usually prompts a save dialog.
 
 #### `downloadItem.getSavePath()`
 
-Returns `String` - The save path of the download item. This will be either the path
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/4325
+```
+-->
+
+Returns `string` - The save path of the download item. This will be either the path
 set via `downloadItem.setSavePath(path)` or the path selected from the shown
 save dialog.
 
 #### `downloadItem.setSaveDialogOptions(options)`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/15497
+```
+-->
 
 * `options` SaveDialogOptions - Set the save file dialog options. This object has the same
 properties as the `options` parameter of [`dialog.showSaveDialog()`](dialog.md).
@@ -100,51 +144,157 @@ The API is only available in session's `will-download` callback function.
 
 #### `downloadItem.getSaveDialogOptions()`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/15497
+```
+-->
+
 Returns `SaveDialogOptions` - Returns the object previously set by `downloadItem.setSaveDialogOptions(options)`.
 
 #### `downloadItem.pause()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
 
 Pauses the download.
 
 #### `downloadItem.isPaused()`
 
-Returns `Boolean` - Whether the download is paused.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/5959
+```
+-->
+
+Returns `boolean` - Whether the download is paused.
 
 #### `downloadItem.resume()`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
 Resumes the download that has been paused.
 
-**Note:** To enable resumable downloads the server you are downloading from must support range requests and provide both `Last-Modified` and `ETag` header values. Otherwise `resume()` will dismiss previously received bytes and restart the download from the beginning.
+> [!NOTE]
+> To enable resumable downloads the server you are downloading from must support range requests and provide both `Last-Modified` and `ETag` header values. Otherwise `resume()` will dismiss previously received bytes and restart the download from the beginning.
 
 #### `downloadItem.canResume()`
 
-Returns `Boolean` - Whether the download can resume.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/5959
+```
+-->
+
+Returns `boolean` - Whether the download can resume.
 
 #### `downloadItem.cancel()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
 
 Cancels the download operation.
 
 #### `downloadItem.getURL()`
 
-Returns `String` - The origin URL where the item is downloaded from.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
+Returns `string` - The origin URL where the item is downloaded from.
 
 #### `downloadItem.getMimeType()`
 
-Returns `String` - The files mime type.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
+Returns `string` - The files mime type.
 
 #### `downloadItem.hasUserGesture()`
 
-Returns `Boolean` - Whether the download has user gesture.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
+Returns `boolean` - Whether the download has user gesture.
+
+#### `downloadItem.getInitiatorOrigin()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/53685
+```
+-->
+
+Returns `string` - The origin that started the download (for example
+`https://example.com`, or `null` for an opaque origin), or an empty string if
+the download was not started by web content (for example
+`webContents.downloadURL()`). Use this rather than `getURL()` or the
+`webContents` to decide whose download it is: the URL is chosen by the
+initiator and the `webContents` is the whole tab.
 
 #### `downloadItem.getFilename()`
 
-Returns `String` - The file name of the download item.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
 
-**Note:** The file name is not always the same as the actual one saved in local
-disk. If user changes the file name in a prompted download saving dialog, the
-actual name of saved file will be different.
+Returns `string` - The file name of the download item.
+
+> [!NOTE]
+> The file name is not always the same as the actual one saved in local
+> disk. If user changes the file name in a prompted download saving dialog, the
+> actual name of saved file will be different.
+
+#### `downloadItem.getCurrentBytesPerSecond()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/42805
+```
+-->
+
+Returns `Integer` - The current download speed in bytes per second.
 
 #### `downloadItem.getTotalBytes()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
 
 Returns `Integer` - The total size in bytes of the download item.
 
@@ -152,42 +302,121 @@ If the size is unknown, it returns 0.
 
 #### `downloadItem.getReceivedBytes()`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
 Returns `Integer` - The received bytes of the download item.
+
+#### `downloadItem.getPercentComplete()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/42805
+```
+-->
+
+Returns `Integer` - The download completion in percent.
 
 #### `downloadItem.getContentDisposition()`
 
-Returns `String` - The Content-Disposition field from the response
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/2840
+```
+-->
+
+Returns `string` - The Content-Disposition field from the response
 header.
 
 #### `downloadItem.getState()`
 
-Returns `String` - The current state. Can be `progressing`, `completed`, `cancelled` or `interrupted`.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/5959
+```
+-->
 
-**Note:** The following methods are useful specifically to resume a
-`cancelled` item when session is restarted.
+Returns `string` - The current state. Can be `progressing`, `completed`, `cancelled` or `interrupted`.
+
+> [!NOTE]
+> The following methods are useful specifically to resume a
+> `cancelled` item when session is restarted.
 
 #### `downloadItem.getURLChain()`
 
-Returns `String[]` - The complete URL chain of the item including any redirects.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8061
+```
+-->
+
+Returns `string[]` - The complete URL chain of the item including any redirects.
 
 #### `downloadItem.getLastModifiedTime()`
 
-Returns `String` - Last-Modified header value.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8061
+```
+-->
+
+Returns `string` - Last-Modified header value.
 
 #### `downloadItem.getETag()`
 
-Returns `String` - ETag header value.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8061
+```
+-->
+
+Returns `string` - ETag header value.
 
 #### `downloadItem.getStartTime()`
 
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/8061
+```
+-->
+
 Returns `Double` - Number of seconds since the UNIX epoch when the download was
 started.
+
+#### `downloadItem.getEndTime()`
+
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/42805
+```
+-->
+
+Returns `Double` - Number of seconds since the UNIX epoch when the download ended.
 
 ### Instance Properties
 
 #### `downloadItem.savePath`
 
-A `String` property that determines the save file path of the download item.
+<!--
+```YAML history
+added:
+  - pr-url: https://github.com/electron/electron/pull/18677
+```
+-->
+
+A `string` property that determines the save file path of the download item.
 
 The property is only available in session's `will-download` callback function.
 If user doesn't set the save path via the property, Electron will use the original

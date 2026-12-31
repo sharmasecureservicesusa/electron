@@ -2,25 +2,31 @@
 // Use of this source code is governed by the MIT license that can be
 // found in the LICENSE file.
 
-#ifndef SHELL_BROWSER_UI_TRAY_ICON_H_
-#define SHELL_BROWSER_UI_TRAY_ICON_H_
+#ifndef ELECTRON_SHELL_BROWSER_UI_TRAY_ICON_H_
+#define ELECTRON_SHELL_BROWSER_UI_TRAY_ICON_H_
 
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
-#include "shell/browser/ui/electron_menu_model.h"
+#include "base/uuid.h"
 #include "shell/browser/ui/tray_icon_observer.h"
-#include "shell/common/gin_converters/guid_converter.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/image/image.h"
 
 namespace electron {
 
+class ElectronMenuModel;
+
 class TrayIcon {
  public:
-  static TrayIcon* Create(base::Optional<UUID> guid);
+  static TrayIcon* Create(std::optional<base::Uuid> guid);
 
-#if defined(OS_WIN)
+#if BUILDFLAG(IS_WIN)
   using ImageType = HICON;
 #else
   using ImageType = const gfx::Image&;
@@ -28,19 +34,23 @@ class TrayIcon {
 
   virtual ~TrayIcon();
 
+  // disable copy
+  TrayIcon(const TrayIcon&) = delete;
+  TrayIcon& operator=(const TrayIcon&) = delete;
+
   // Sets the image associated with this status icon.
   virtual void SetImage(ImageType image) = 0;
 
   // Sets the image associated with this status icon when pressed.
-  virtual void SetPressedImage(ImageType image);
+  virtual void SetPressedImage(ImageType image) {}
 
   // Sets the hover text for this status icon. This is also used as the label
   // for the menu item which is created as a replacement for the status icon
   // click action on platforms that do not support custom click actions for the
-  // status icon (e.g. Ubuntu Unity).
+  // status icon.
   virtual void SetToolTip(const std::string& tool_tip) = 0;
 
-#if defined(OS_MAC)
+#if BUILDFLAG(IS_MAC)
   // Set/Get flag determining whether to ignore double click events.
   virtual void SetIgnoreDoubleClickEvents(bool ignore) = 0;
   virtual bool GetIgnoreDoubleClickEvents() = 0;
@@ -59,13 +69,13 @@ class TrayIcon {
 
   struct BalloonOptions {
     IconType icon_type = IconType::kCustom;
-#if defined(OS_WIN)
+#if BUILDFLAG(IS_WIN)
     HICON icon = nullptr;
 #else
     gfx::Image icon;
 #endif
-    base::string16 title;
-    base::string16 content;
+    std::u16string title;
+    std::u16string content;
     bool large_icon = true;
     bool no_sound = false;
     bool respect_quiet_time = false;
@@ -75,25 +85,29 @@ class TrayIcon {
 
   // Displays a notification balloon with the specified contents.
   // Depending on the platform it might not appear by the icon tray.
-  virtual void DisplayBalloon(const BalloonOptions& options);
+  virtual void DisplayBalloon(const BalloonOptions& options) {}
 
   // Removes the notification balloon.
-  virtual void RemoveBalloon();
+  virtual void RemoveBalloon() {}
 
   // Returns focus to the taskbar notification area.
-  virtual void Focus();
+  virtual void Focus() {}
 
-  // Popups the menu.
+  // Popups the menu. |retain_menu| keeps the model's owner alive and is
+  // released once the platform no longer needs |menu_model|.
   virtual void PopUpContextMenu(const gfx::Point& pos,
-                                ElectronMenuModel* menu_model);
+                                base::WeakPtr<ElectronMenuModel> menu_model,
+                                base::ScopedClosureRunner retain_menu) {}
 
-  virtual void CloseContextMenu();
+  virtual void CloseContextMenu() {}
 
   // Set the context menu for this icon.
-  virtual void SetContextMenu(ElectronMenuModel* menu_model) = 0;
+  virtual void SetContextMenu(raw_ptr<ElectronMenuModel> menu_model) = 0;
 
   // Returns the bounds of tray icon.
   virtual gfx::Rect GetBounds();
+
+  virtual void SetAutoSaveName(const std::string& name);
 
   void AddObserver(TrayIconObserver* obs) { observers_.AddObserver(obs); }
   void RemoveObserver(TrayIconObserver* obs) { observers_.RemoveObserver(obs); }
@@ -102,6 +116,7 @@ class TrayIcon {
                      const gfx::Point& location = gfx::Point(),
                      int modifiers = 0);
   void NotifyDoubleClicked(const gfx::Rect& = gfx::Rect(), int modifiers = 0);
+  void NotifyMiddleClicked(const gfx::Rect& = gfx::Rect(), int modifiers = 0);
   void NotifyBalloonShow();
   void NotifyBalloonClicked();
   void NotifyBalloonClosed();
@@ -129,10 +144,8 @@ class TrayIcon {
 
  private:
   base::ObserverList<TrayIconObserver> observers_;
-
-  DISALLOW_COPY_AND_ASSIGN(TrayIcon);
 };
 
 }  // namespace electron
 
-#endif  // SHELL_BROWSER_UI_TRAY_ICON_H_
+#endif  // ELECTRON_SHELL_BROWSER_UI_TRAY_ICON_H_
